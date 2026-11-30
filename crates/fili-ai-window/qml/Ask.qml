@@ -77,7 +77,7 @@ Window {
                 id: input
                 Layout.fillWidth: true
                 color: FiliTheme.text
-                selectionColor: FiliTheme.surfaceHover
+                selectionColor: FiliTheme.selectionText
                 selectedTextColor: FiliTheme.text
                 font { family: FiliTheme.font; pixelSize: FiliTheme.size + 2; weight: Font.Light }
                 clip: true

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- fili-ui kit v0.9.1 (night ink look): the current session on the neutral selection wash, the kit's hover, text selection in the kit's colour.
+
 ## 0.2.2
 
 - The `fili-ui` kit is v0.7.1: a clearer selection (a translucent wash of the accent instead of grey steps) and a × at the top right

@@ -112,7 +112,7 @@ Window {
                             visible: Chat.renaming
                             text: Chat.title
                             color: FiliTheme.text
-                            selectionColor: FiliTheme.surfaceHover
+                            selectionColor: FiliTheme.selectionText
                             selectedTextColor: FiliTheme.text
                             font { family: FiliTheme.font; pixelSize: FiliTheme.size; weight: FiliTheme.weightAccent }
                             clip: true
@@ -172,7 +172,7 @@ Window {
                                 readonly property int topic: modelData.icon ?? 0
                                 width: sessions.width
                                 height: 48
-                                color: sel || rowHover.hovered ? FiliTheme.surfaceHover : "transparent"
+                                color: sel ? (rowHover.hovered ? FiliTheme.selectionHover : FiliTheme.selection) : rowHover.hovered ? FiliTheme.hoverFill : "transparent"
                                 HoverHandler {
                                     id: rowHover
                                     onHoveredChanged: {
@@ -234,7 +234,7 @@ Window {
                                     required property var modelData
                                     width: foot.width
                                     height: 40
-                                    color: fHover.hovered || (modelData.act === "all" && Chat.allOpen) ? FiliTheme.surfaceHover : "transparent"
+                                    color: fHover.hovered || (modelData.act === "all" && Chat.allOpen) ? FiliTheme.hoverFill : "transparent"
                                     HoverHandler {
                                         id: fHover
                                         onHoveredChanged: if (hovered) { rail.tipText = fbtn.modelData.tip; rail.tipY = fbtn.mapToItem(rail, 0, 0).y; }
@@ -275,7 +275,7 @@ Window {
                                 readOnly: true
                                 selectByMouse: true
                                 activeFocusOnPress: false
-                                selectionColor: FiliTheme.accentColor
+                                selectionColor: FiliTheme.selectionText
                                 selectedTextColor: FiliTheme.background
                                 onSelectedTextChanged: if (selectedText !== "") Chat.picked = selectedText
                                 text: Chat.live
@@ -300,7 +300,7 @@ Window {
                                     required property var modelData
                                     width: ListView.view.width
                                     height: 36
-                                    color: aHover.hovered ? FiliTheme.surfaceHover : "transparent"
+                                    color: aHover.hovered ? FiliTheme.hoverFill : "transparent"
                                     HoverHandler { id: aHover }
                                     Text {
                                         anchors { fill: parent; leftMargin: FiliTheme.space3; rightMargin: FiliTheme.space3 }

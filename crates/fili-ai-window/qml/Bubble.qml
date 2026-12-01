@@ -36,7 +36,7 @@ Item {
                 readOnly: true
                 selectByMouse: true
                 activeFocusOnPress: false
-                selectionColor: FiliTheme.accentColor
+                selectionColor: FiliTheme.selectionText
                 selectedTextColor: FiliTheme.background
                 onSelectedTextChanged: if (selectedText !== "") Chat.picked = selectedText
                 text: bubble.isAsk ? (modelData.name ? modelData.name + ": " : "") + modelData.text : modelData.text

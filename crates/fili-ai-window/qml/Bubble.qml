@@ -44,6 +44,8 @@ Item {
                 wrapMode: TextEdit.Wrap
                 color: modelData.kind === "error" ? FiliTheme.danger : bubble.quiet ? FiliTheme.muted : FiliTheme.text
                 font { family: bubble.quiet ? FiliTheme.mono : FiliTheme.font; pixelSize: bubble.quiet ? FiliTheme.sizeSmall : FiliTheme.size; italic: modelData.kind === "note" }
+                // Ctrl + drag: the text inside a rectangle (a table of the answer); Ctrl+C copies Chat.picked, as for a selection
+                FiliBlockSelect { target: label; takeFocus: false; onSelected: t => Chat.picked = t }
             }
             RowLayout {
                 id: ask

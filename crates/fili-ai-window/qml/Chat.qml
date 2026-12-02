@@ -4,6 +4,7 @@ pragma Singleton
 // permissions asked. Nothing here draws anything.
 import QtQuick
 import Fili.Ai
+import Fili.UI
 
 QtObject {
     id: chat
@@ -12,6 +13,34 @@ QtObject {
     property bool testing: false
     // The text last selected in the conversation (Ctrl+C copies it)
     property string picked: ""
+    // The "Text" view (the session as one text, a selection runs over any number of entries) and the picking of entries
+    // (a check on each bubble, Shift+click for a range, then Copy): the picked ids are the indices of the log
+    property bool textMode: false
+    readonly property FiliPicker picker: FiliPicker {}
+    function whoOf(item) { return item.kind === "user" ? Link.tr("You") : item.kind === "tool" || item.kind === "note" ? "" : item.kind === "ask" ? (item.name ?? "") : "Lia"; }
+    readonly property var transcriptEntries: {
+        if (!textMode)
+            return [];
+        const out = log.map(item => ({ who: whoOf(item), time: "", text: item.text }));
+        if (live !== "")
+            out.push({ who: "Lia", time: "", text: live });
+        return out;
+    }
+    // One line per picked entry, in order: "You  text"
+    function pickedText() {
+        return log.map((item, i) => picker.has(i) ? (whoOf(item) !== "" ? whoOf(item) + "  " : "") + item.text : null).filter(t => t !== null).join("\n");
+    }
+    function copyPicked() {
+        if (picker.count === 0)
+            return;
+        Link.copyText(pickedText());
+        picker.clear();
+    }
+    function pickAll() { picker.clear(); log.forEach((item, i) => picker.toggle(i, i)); }
+    signal transcriptCopy()
+    signal transcriptSelectAll()
+    function showText(on) { picker.clear(); textMode = on; }
+    onCurrentChanged: picker.clear()
     property var sent: []
     property var ran: []
     property var published: []
@@ -235,6 +264,10 @@ QtObject {
         case "allow": answerFirst(true); break;
         case "deny": answerFirst(false); break;
         case "drop-context": ctxOn = false; break;
+        case "view-bubbles": showText(false); break;
+        case "view-text": showText(true); break;
+        case "copy": if (picker.count > 0) copyPicked(); else if (textMode) transcriptCopy(); else if (picked !== "") Link.copyText(picked); break;
+        case "select-all": if (textMode) transcriptSelectAll(); else pickAll(); break;
         case "float": setMode("float"); break;
         case "dock": setMode("dock"); break;
         case "width-narrow": setWidth(360); break;

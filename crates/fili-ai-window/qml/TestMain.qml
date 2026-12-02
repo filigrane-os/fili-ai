@@ -265,6 +265,34 @@ QtObject {
         Chat.receive({ ev: "agent", ok: false });
         ok(Chat.agentOk === false, "agent: not installed");
 
+        // ───── the Text view and the picking of entries ─────
+        reset();
+        Chat.current = "a";
+        Chat.items = { a: [{ kind: "user", text: "Hi", name: "" }, { kind: "assistant", text: "Hello", name: "" }, { kind: "tool", text: "ls", name: "Bash" }, { kind: "assistant", text: "Done", name: "" }] };
+        Chat.live = "";
+        ok(Chat.transcriptEntries.length === 0, "text view: nothing is built while the bubbles are shown");
+        Chat.showText(true);
+        ok(Chat.textMode && Chat.transcriptEntries.length === 4 && Chat.transcriptEntries[0].who === "You" && Chat.transcriptEntries[1].who === "Lia" && Chat.transcriptEntries[2].who === "", "text view: who says each entry (the tools say nothing)");
+        Chat.live = "typing";
+        ok(Chat.transcriptEntries.length === 5 && Chat.transcriptEntries[4].text === "typing", "text view: the answer being written is the last entry");
+        Chat.live = "";
+        Chat.showText(false);
+        Chat.picker.toggle(1, 1);
+        Chat.picker.extend(3, i => i);
+        ok(Chat.picker.count === 3 && Chat.picker.has(2) && !Chat.picker.has(0), "pick: Shift+click picks the range from the last one");
+        ok(Chat.pickedText() === "Lia  Hello\nls\nLia  Done", "pick: the text of the picked entries, in order", Chat.pickedText());
+        Chat.copyPicked();
+        ok(Chat.picker.count === 0, "pick: copying ends the picking");
+        Chat.pickAll();
+        ok(Chat.picker.count === 4, "pick: select all");
+        Chat.showText(true);
+        ok(Chat.picker.count === 0, "pick: the Text view starts without picks");
+        Chat.current = "b";
+        Chat.picker.toggle(0, 0);
+        Chat.current = "a";
+        ok(Chat.picker.count === 0, "pick: another session starts without picks");
+        Chat.showText(false);
+
         // ───── keys of the field: Enter = new line, Shift+Enter or Ctrl+Enter = send ─────
         ok(!Chat.sendsMessage(Qt.Key_Return, Qt.NoModifier) && !Chat.sendsMessage(Qt.Key_Enter, Qt.KeypadModifier), "keys: Enter makes a new line");
         ok(Chat.sendsMessage(Qt.Key_Return, Qt.ShiftModifier) && Chat.sendsMessage(Qt.Key_Enter, Qt.ShiftModifier | Qt.KeypadModifier), "keys: Shift+Enter sends");

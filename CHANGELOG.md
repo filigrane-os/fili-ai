@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- The "Text" view: a switch bubbles / text in the header (also Ctrl+1, Ctrl+2 and View > As Bubbles / As Text in the bar).
+  The session becomes one text where a selection runs over as many entries as one wants; Ctrl + drag takes a block (a table
+  of the answer).
+- Picking entries: a check in the margin of a bubble under the pointer, a click on an entry then picks it, Shift+click picks a
+  range; a bar says "N selected" with Copy and Cancel (Esc cancels, Ctrl+C copies).
+- fili-ui kit v0.13.0.
+
 ## 0.3.0
 
 - fili-ui kit v0.9.1 (night ink look): the current session on the neutral selection wash, the kit's hover, text selection in the kit's colour.

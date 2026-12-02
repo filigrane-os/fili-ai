@@ -1,4 +1,5 @@
 {
+ "%1 selected": "%1 sélectionnés",
  "Agent": "Agent",
  "All": "Tout",
  "Allow": "Autoriser",
@@ -18,8 +19,11 @@
  "Copy": "Copier",
  "Could not record the problem": "Impossible d'enregistrer le problème",
  "Debug logs": "Journal de débogage",
+ "Load earlier messages": "Charger les messages précédents",
+ "Messages as text": "Messages en texte",
  "OK": "OK",
  "Select": "Sélectionner",
+ "Selection": "Sélection",
  "Text": "Texte",
  "You": "Vous",
  "default": "par défaut",

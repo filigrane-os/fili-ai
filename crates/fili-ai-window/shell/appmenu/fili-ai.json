@@ -84,6 +84,19 @@
       "label": "View",
       "children": [
         {
+          "label": "As Bubbles",
+          "keys": "Ctrl+1",
+          "exec": "fili-ai ctl --pid %pid action view-bubbles"
+        },
+        {
+          "label": "As Text",
+          "keys": "Ctrl+2",
+          "exec": "fili-ai ctl --pid %pid action view-text"
+        },
+        {
+          "sep": true
+        },
+        {
           "label": "Float Above Windows",
           "exec": "fili-ai ctl --pid %pid action float"
         },

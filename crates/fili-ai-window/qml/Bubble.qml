@@ -7,12 +7,15 @@ import Fili.UI
 Item {
     id: bubble
     required property var modelData
+    required property int index
     readonly property bool isUser: modelData.kind === "user"
     readonly property bool isAsk: modelData.kind === "ask"
     readonly property bool quiet: modelData.kind === "tool" || modelData.kind === "note"
     width: ListView.view ? ListView.view.width : 300
     implicitHeight: card.height + FiliTheme.space2
 
+    // A picked entry
+    Rectangle { visible: Chat.picker.has(bubble.index); anchors.fill: parent; color: FiliTheme.alpha(FiliTheme.accentColor, 0.14) }
     Rectangle {
         id: card
         width: Math.min(parent.width - FiliTheme.space4, Math.max(label.implicitWidth, ask.visible ? ask.implicitWidth : 0) + FiliTheme.space4)
@@ -44,6 +47,8 @@ Item {
                 wrapMode: TextEdit.Wrap
                 color: modelData.kind === "error" ? FiliTheme.danger : bubble.quiet ? FiliTheme.muted : FiliTheme.text
                 font { family: bubble.quiet ? FiliTheme.mono : FiliTheme.font; pixelSize: bubble.quiet ? FiliTheme.sizeSmall : FiliTheme.size; italic: modelData.kind === "note" }
+                // Ctrl + drag: the text inside a rectangle (a table of the answer); Ctrl+C copies Chat.picked, as for a selection
+                FiliBlockSelect { target: label; takeFocus: false; onSelected: t => Chat.picked = t }
             }
             RowLayout {
                 id: ask
@@ -70,5 +75,41 @@ Item {
                 font { family: FiliTheme.font; pixelSize: FiliTheme.sizeSmall }
             }
         }
+    }
+
+    function pick(shift) {
+        if (shift)
+            Chat.picker.extend(bubble.index, i => i < Chat.log.length ? i : null);
+        else
+            Chat.picker.toggle(bubble.index, bubble.index);
+    }
+    // While entries are picked a click anywhere on an entry picks it (the text under it is not selected then)
+    MouseArea {
+        anchors.fill: parent
+        enabled: Chat.picker.count > 0
+        acceptedButtons: Qt.LeftButton
+        onClicked: m => bubble.pick(m.modifiers & Qt.ShiftModifier)
+    }
+    // The check, in the margin on the left of the entry: while the pointer is over it, or while entries are picked
+    HoverHandler { id: over }
+    Rectangle {
+        id: dot
+        visible: over.hovered || Chat.picker.count > 0
+        readonly property bool on: Chat.picker.has(bubble.index)
+        x: 1
+        y: card.y + 5
+        width: 14; height: 14; radius: 7
+        color: on ? FiliTheme.accentColor : FiliTheme.background
+        border.width: 1
+        border.color: on ? FiliTheme.accentColor : FiliTheme.textSecondary
+        FiliIcon { visible: dot.on; anchors.centerIn: parent; name: "check"; size: 10; color: "#ffffff" }
+        MouseArea {
+            anchors { fill: parent; margins: -4 }
+            cursorShape: Qt.PointingHandCursor
+            onClicked: m => bubble.pick(m.modifiers & Qt.ShiftModifier)
+        }
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: Link.tr("Select")
+        Accessible.checked: on
     }
 }

@@ -40,7 +40,7 @@ Window {
     FocusScope {
         anchors.fill: parent
         focus: true
-        Keys.onEscapePressed: Chat.confirmId ? Chat.confirmArchive(false) : Chat.allOpen ? Chat.allOpen = false : Chat.renaming ? Chat.renaming = false : Chat.hide()
+        Keys.onEscapePressed: Chat.picker.count > 0 ? Chat.picker.clear() : Chat.confirmId ? Chat.confirmArchive(false) : Chat.allOpen ? Chat.allOpen = false : Chat.renaming ? Chat.renaming = false : Chat.hide()
         Keys.onPressed: e => {
             if (e.key === Qt.Key_F2) {
                 Chat.startRename();
@@ -57,6 +57,10 @@ Window {
                 Chat.debugOpen = !Chat.debugOpen;
             else if (e.key === Qt.Key_L)
                 Chat.tabsOpen = !Chat.tabsOpen;
+            else if (e.key === Qt.Key_1)
+                Chat.showText(false);
+            else if (e.key === Qt.Key_2)
+                Chat.showText(true);
             else if (e.key === Qt.Key_V && Chat.paste())
                 e.accepted = true;
             else if (e.key === Qt.Key_Period)
@@ -126,6 +130,13 @@ Window {
                             text: Chat.waiting ? Link.tr("waiting for you") : Link.tr("working")
                             color: Chat.waiting ? FiliTheme.warning : FiliTheme.textSecondary
                             font { family: FiliTheme.font; pixelSize: FiliTheme.sizeSmall }
+                        }
+                        // The conversation as bubbles or as one text
+                        FiliViewSwitch {
+                            implicitHeight: 28
+                            mode: Chat.textMode ? "text" : "bubbles"
+                            modes: [{ key: "bubbles", icon: "chat", tip: Link.tr("Bubbles") }, { key: "text", icon: "file-text", tip: Link.tr("Text") }]
+                            onChose: key => Chat.showText(key === "text")
                         }
                         FiliIconButton { glyph: "≡"; size: FiliTheme.sizeTitle; implicitHeight: 28; tip: Link.tr("Sessions"); toggled: Chat.tabsOpen; onClicked: Chat.tabsOpen = !Chat.tabsOpen }
                         FiliIconButton { glyph: "+"; size: FiliTheme.sizeTitle; implicitHeight: 28; tip: Link.tr("New session"); onClicked: Chat.newSession() }
@@ -255,10 +266,23 @@ Window {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         spacing: 0
+                    FiliTranscript {
+                        id: transcript
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: Chat.textMode
+                        entries: Chat.transcriptEntries
+                        Connections {
+                            target: Chat
+                            function onTranscriptCopy() { transcript.copy(); }
+                            function onTranscriptSelectAll() { transcript.selectAll(); }
+                        }
+                    }
                     ListView {
                         id: list
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        visible: !Chat.textMode
                         clip: true
                         model: Chat.log
                         spacing: 0
@@ -395,6 +419,14 @@ Window {
                     }
 
                     // Input: Enter makes a new line, Shift+Enter (or Ctrl+Enter) sends, as in every message composer of Filigrane
+                    FiliPickBar {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: FiliTheme.space2
+                        Layout.rightMargin: FiliTheme.space2
+                        count: Chat.picker.count
+                        onCopyRequested: Chat.copyPicked()
+                        onCancelled: Chat.picker.clear()
+                    }
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.margins: FiliTheme.space2
@@ -413,6 +445,21 @@ Window {
                             Keys.onPressed: e => {
                                 // Ctrl+C copies what was selected in the conversation when the field has no selection of its own
                                 // (a Shortcut would never fire: an editable text keeps the copy keys for itself)
+                                if (e.key === Qt.Key_Escape && Chat.picker.count > 0) {
+                                    Chat.picker.clear();
+                                    e.accepted = true;
+                                    return;
+                                }
+                                if (e.matches(StandardKey.Copy) && input.selectedText === "" && Chat.picker.count > 0) {
+                                    Chat.copyPicked();
+                                    e.accepted = true;
+                                    return;
+                                }
+                                if (e.matches(StandardKey.Copy) && input.selectedText === "" && Chat.textMode && transcript.hasSelection) {
+                                    transcript.copy();
+                                    e.accepted = true;
+                                    return;
+                                }
                                 if (e.matches(StandardKey.Copy) && input.selectedText === "" && Chat.picked !== "") {
                                     Link.copyText(Chat.picked);
                                     e.accepted = true;

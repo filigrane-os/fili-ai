@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- The window follows the theme in use, named themes included (Luxe...): the theme is read by the kit.
+
 ## 0.4.0
 
 - The "Text" view: a switch bubbles / text in the header (also Ctrl+1, Ctrl+2 and View > As Bubbles / As Text in the bar).

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- New icon: a portrait of Lia in a framed tile.
+
 ## 0.4.2
 
 - Theme: fili-ui 0.20.0 (the theme's colours by name, secondary and info roles).

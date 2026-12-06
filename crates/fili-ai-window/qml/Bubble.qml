@@ -9,10 +9,34 @@ Item {
     required property var modelData
     required property int index
     readonly property bool isUser: modelData.kind === "user"
+    readonly property bool isAnswer: modelData.kind === "assistant"
     readonly property bool isAsk: modelData.kind === "ask"
     readonly property bool quiet: modelData.kind === "tool" || modelData.kind === "note"
     width: ListView.view ? ListView.view.width : 300
     implicitHeight: card.height + FiliTheme.space2
+
+    // Task lists of an answer ("- [ ] item"): Qt draws the boxes but cannot toggle them, so each one becomes a link (☐ / ☑) whose
+    // click flips it. The state lives in the bubble only (the text of the answer is not changed)
+    property var ticks: ({})
+    function withBoxes(src) {
+        let n = 0, fence = false;
+        return src.split("\n").map(line => {
+            if (/^\s*(```|~~~)/.test(line)) { fence = !fence; return line; }
+            if (fence) return line;
+            return line.replace(/^(\s*[-*+]\s+)\[( |x|X)\](?=\s)/, (m, lead, c) => {
+                const i = n++, on = i in ticks ? ticks[i] : c !== " ";
+                return lead + "[" + (on ? "\u2611" : "\u2610") + "](tick:" + i + ")";
+            });
+        }).join("\n");
+    }
+    function tick(link) {
+        if (!link.startsWith("tick:")) { Qt.openUrlExternally(link); return; }
+        const i = parseInt(link.slice(5)), t = Object.assign({}, ticks), m = /^\s*[-*+]\s+\[( |x|X)\]/;
+        let n = 0, was = false;
+        for (const line of modelData.text.split("\n")) { const r = m.exec(line); if (r && n++ === i) was = r[1] !== " "; }
+        t[i] = !(i in ticks ? ticks[i] : was);
+        ticks = t;
+    }
 
     // A picked entry
     Rectangle { visible: Chat.picker.has(bubble.index); anchors.fill: parent; color: FiliTheme.alpha(FiliTheme.accentColor, 0.14) }
@@ -42,10 +66,10 @@ Item {
                 selectionColor: FiliTheme.selectionText
                 selectedTextColor: FiliTheme.background
                 onSelectedTextChanged: if (selectedText !== "") Chat.picked = selectedText
-                text: bubble.isAsk ? (modelData.name ? modelData.name + ": " : "") + modelData.text : modelData.text
+                text: bubble.isAsk ? (modelData.name ? modelData.name + ": " : "") + modelData.text : bubble.isAnswer ? bubble.withBoxes(modelData.text) : modelData.text
                 // The answers of the assistant are markdown (lists, code, bold, tables); everything else stays plain text
-                textFormat: modelData.kind === "assistant" ? TextEdit.MarkdownText : TextEdit.PlainText
-                onLinkActivated: link => Qt.openUrlExternally(link)
+                textFormat: bubble.isAnswer ? TextEdit.MarkdownText : TextEdit.PlainText
+                onLinkActivated: link => bubble.tick(link)
                 wrapMode: TextEdit.Wrap
                 color: modelData.kind === "error" ? FiliTheme.danger : bubble.quiet ? FiliTheme.muted : FiliTheme.text
                 font { family: bubble.quiet ? FiliTheme.mono : FiliTheme.font; pixelSize: bubble.quiet ? FiliTheme.sizeSmall : FiliTheme.size; italic: modelData.kind === "note" }

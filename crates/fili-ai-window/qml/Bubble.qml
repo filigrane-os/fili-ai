@@ -43,7 +43,9 @@ Item {
                 selectedTextColor: FiliTheme.background
                 onSelectedTextChanged: if (selectedText !== "") Chat.picked = selectedText
                 text: bubble.isAsk ? (modelData.name ? modelData.name + ": " : "") + modelData.text : modelData.text
-                textFormat: TextEdit.PlainText
+                // The answers of the assistant are markdown (lists, code, bold, tables); everything else stays plain text
+                textFormat: modelData.kind === "assistant" ? TextEdit.MarkdownText : TextEdit.PlainText
+                onLinkActivated: link => Qt.openUrlExternally(link)
                 wrapMode: TextEdit.Wrap
                 color: modelData.kind === "error" ? FiliTheme.danger : bubble.quiet ? FiliTheme.muted : FiliTheme.text
                 font { family: bubble.quiet ? FiliTheme.mono : FiliTheme.font; pixelSize: bubble.quiet ? FiliTheme.sizeSmall : FiliTheme.size; italic: modelData.kind === "note" }

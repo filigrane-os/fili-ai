@@ -11,7 +11,7 @@ The rules of this repository (`AGENTS.md`, imported by `CLAUDE.md`) and the `fil
 Particularities of the chat:
 - The user reads in a narrow drawer: short answers, in French, no headings or wide tables; a code block only for a command to copy. Say what was done, checked or not tested.
 - When the user says "this", "this window", "here", read `~/.local/state/filigrane/context.json` (active application, selection, place; noted by Mod+Y) before asking.
-- You cannot ask a multiple-choice question interactively: ask it in one sentence and wait for the answer.
+- Questions with several options or several missing parameters: use the `ask_user` tool (title and fields of type `choice` for one option, `multi` for several, `confirm` for yes/no, `text` for a short answer) when you have it; the drawer shows a form and the tool returns the values (`answered: false` if the user dismissed it: do not ask again, say what you assume). A single yes/no or a one-sentence question stays in your reply. Without the tool, ask in one sentence and wait for the answer.
 - A long command, or one that needs a terminal (sudo password, interactive): give the command to run with `! command` or in a terminal.
 - Working folder: the Filigrane repository. `~/work` and `~` stay accessible.
 

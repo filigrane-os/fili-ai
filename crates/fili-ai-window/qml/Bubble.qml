@@ -11,13 +11,15 @@ Item {
     readonly property bool isUser: modelData.kind === "user"
     readonly property bool isAnswer: modelData.kind === "assistant"
     readonly property bool isAsk: modelData.kind === "ask"
+    // The questions of ask_user (an "ask" item with a form), not a permission
+    readonly property bool isForm: isAsk && !!modelData.form
     readonly property bool quiet: modelData.kind === "tool" || modelData.kind === "note"
     width: ListView.view ? ListView.view.width : 300
     implicitHeight: card.height + FiliTheme.space2
 
     Rectangle {
         id: card
-        width: Math.min(parent.width - FiliTheme.space4, Math.max(label.implicitWidth, ask.visible ? ask.implicitWidth : 0) + FiliTheme.space4)
+        width: bubble.isForm ? parent.width - FiliTheme.space4 : Math.min(parent.width - FiliTheme.space4, Math.max(label.implicitWidth, ask.visible ? ask.implicitWidth : 0) + FiliTheme.space4)
         x: bubble.isUser ? parent.width - width - FiliTheme.space2 : FiliTheme.space2
         height: col.implicitHeight + FiliTheme.space3
         radius: FiliTheme.radiusControl
@@ -32,8 +34,14 @@ Item {
             spacing: FiliTheme.space1
             // Read-only text edit: the text can be selected with the mouse (Ctrl+C copies it, see Drawer.qml). It does not take the
             // keyboard focus: the field of the message keeps it
+            FormCard {
+                visible: bubble.isForm
+                Layout.fillWidth: true
+                entry: bubble.modelData
+            }
             TextEdit {
                 id: label
+                visible: !bubble.isForm
                 Layout.fillWidth: true
                 readOnly: true
                 selectByMouse: true
@@ -53,7 +61,7 @@ Item {
             }
             RowLayout {
                 id: ask
-                visible: bubble.isAsk && modelData.status === "pending"
+                visible: bubble.isAsk && !bubble.isForm && modelData.status === "pending"
                 spacing: FiliTheme.space2
                 Repeater {
                     model: [{ t: Link.tr("Allow"), v: true }, { t: Link.tr("Deny"), v: false }]
@@ -70,7 +78,7 @@ Item {
                 }
             }
             Text {
-                visible: bubble.isAsk && modelData.status !== "pending"
+                visible: bubble.isAsk && !bubble.isForm && modelData.status !== "pending"
                 text: modelData.status === "allowed" || modelData.status === "allow" ? Link.tr("Allowed") : Link.tr("Denied")
                 color: FiliTheme.muted
                 font { family: FiliTheme.font; pixelSize: FiliTheme.sizeSmall }

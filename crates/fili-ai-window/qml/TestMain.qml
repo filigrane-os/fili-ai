@@ -104,6 +104,27 @@ QtObject {
         Chat.act("answer r9:no");
         ok(Chat.sent[0]?.rid === "r9" && Chat.sent[0]?.allow === false, "act answer RID:no: from the notification", JSON.stringify(Chat.sent));
 
+        // ───── ask_user: a form ─────
+        reset();
+        Chat.receive({ ev: "sessions", sessions: [t.sess("a")] });
+        Chat.receive({ ev: "history", id: "a", items: [] });
+        Chat.open = false;
+        Chat.ran = [];
+        const form = { title: "Which?", fields: [{ id: "c", type: "choice", label: "One", options: ["x", "y"] }, { id: "m", type: "multi", label: "Some", options: ["p", "q"], default: ["q"] }] };
+        Chat.receive({ ev: "ask", id: "a", rid: "f1", tool: "ask_user", summary: "Which?", status: "pending", form });
+        ok(Chat.waiting && Chat.log[0].form.fields.length === 2 && Chat.log[0].text === "Which?", "form: in the log, the session waits");
+        ok(Chat.ran.length === 1 && Chat.ran[0].indexOf("Allow") < 0 && Chat.ran[0].indexOf("f1") >= 0, "form: out of sight, a notification that only opens", JSON.stringify(Chat.ran));
+        Chat.sent = [];
+        Chat.answerFirst(true);
+        Chat.answer("f1", true);
+        ok(Chat.sent.length === 0, "form: a bare allow does not answer it", JSON.stringify(Chat.sent));
+        Chat.answerForm("f1", { c: "y", m: ["q"] });
+        ok(Chat.sent[0]?.op === "answer" && Chat.sent[0].allow === true && Chat.sent[0].values.c === "y" && Chat.sent[0].values.m[0] === "q", "answerForm: the values go to the daemon", JSON.stringify(Chat.sent));
+        Chat.dismissForm("f1");
+        ok(Chat.sent[1]?.allow === false && Chat.sent[1].values === undefined, "dismissForm: dismissed, no values", JSON.stringify(Chat.sent));
+        Chat.receive({ ev: "ask", id: "a", rid: "f1", tool: "ask_user", summary: "Which?", status: "allowed", form, values: { c: "y", m: ["q"] } });
+        ok(Chat.log.length === 1 && Chat.log[0].status === "allowed" && Chat.log[0].values.c === "y" && !Chat.waiting, "form: settled, the same item keeps its values");
+
         // ───── states, attention, unread ─────
         reset();
         Chat.receive({ ev: "sessions", sessions: [t.sess("a"), t.sess("b")] });

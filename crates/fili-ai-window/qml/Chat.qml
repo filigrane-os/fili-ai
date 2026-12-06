@@ -290,7 +290,7 @@ QtObject {
             answer(a.slice(0, i), a.slice(i + 1) === "yes");
     }
     function answerFirst(allow) {
-        const a = log.find(i => i.kind === "ask" && i.status === "pending");
+        const a = log.find(i => i.kind === "ask" && i.status === "pending" && !i.form);
         if (a)
             answer(a.rid, allow);
     }
@@ -310,11 +310,18 @@ QtObject {
     // The summaries of the permission notifications shown, by request: the bubble is closed (fili-shell notification dismiss) once
     // the request is settled, wherever it was answered
     property var askBubbles: ({})
-    function notifyAsk(id, rid, tool, summary) {
+    function notifyAsk(id, rid, tool, summary, form) {
         const title = Link.tr("Lia needs you") + " · " + sessionTitle(id);
         const b = Object.assign({}, askBubbles);
         b[rid] = title;
         askBubbles = b;
+        // A form has nothing to allow: the only action opens the session
+        if (form) {
+            runDetached('r="$(notify-send -a fili-ai -i fili-ai -u critical -t 120000 -h "string:x-fili-ai-rid:$2" -A default="$5" "$3" "$4")"\n'
+                        + 'case "$r" in default) exec "$0" act open "$1" ;; esac',
+                        [id, rid, title, summary, Link.tr("Open")]);
+            return;
+        }
         runDetached('r="$(notify-send -a fili-ai -i fili-ai -u critical -t 120000 -h "string:x-fili-ai-rid:$2" -A allow="$5" -A deny="$6" -A default="$7" "$3" "$4")"\n'
                     + 'case "$r" in allow) exec "$0" act answer "$2:yes" ;; deny) exec "$0" act answer "$2:no" ;; default) exec "$0" act open "$1" ;; esac',
                     [id, rid, title, (tool ? tool + ": " : "") + summary, Link.tr("Allow"), Link.tr("Deny"), Link.tr("Open")]);
@@ -457,7 +464,17 @@ QtObject {
         attached = attached.filter(x => x !== p);
     }
     function answer(rid, allow) {
+        // A form (ask_user) is answered with its values, by answerForm: a bare allow would give the agent nothing
+        if (log.some(i => i.kind === "ask" && i.rid === rid && i.form))
+            return;
         send_({ op: "answer", rid, allow });
+    }
+    // The form of ask_user: its values ({field id: value}), or dismissed
+    function answerForm(rid, values) {
+        send_({ op: "answer", rid, allow: true, values });
+    }
+    function dismissForm(rid) {
+        send_({ op: "answer", rid, allow: false });
     }
     function stop() {
         if (current)
@@ -525,7 +542,7 @@ QtObject {
     }
     function item(ev) {
         if (ev.ev === "ask")
-            return { kind: "ask", rid: ev.rid, name: ev.tool, text: ev.summary, status: ev.status };
+            return { kind: "ask", rid: ev.rid, name: ev.tool, text: ev.summary, status: ev.status, form: ev.form ?? null, values: ev.values ?? null };
         const text = ev.ev === "tool" ? ev.summary : ev.text;
         return { kind: ev.ev === "tool" ? "tool" : ev.role, text, name: ev.name ?? "" };
     }
@@ -588,7 +605,7 @@ QtObject {
             const a = items[ev.id].slice();
             const i = a.findIndex(x => x.kind === "ask" && x.rid === ev.rid);
             if (ev.status === "pending" && i < 0 && !(open && ev.id === current))
-                notifyAsk(ev.id, ev.rid, ev.tool, ev.summary);
+                notifyAsk(ev.id, ev.rid, ev.tool, ev.summary, !!ev.form);
             else if (ev.status !== "pending")
                 closeAskBubble(ev.rid);
             if (i >= 0)

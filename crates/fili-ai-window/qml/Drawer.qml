@@ -303,7 +303,8 @@ Window {
                                 selectedTextColor: FiliTheme.background
                                 onSelectedTextChanged: if (selectedText !== "") Chat.picked = selectedText
                                 text: Chat.live
-                                textFormat: TextEdit.PlainText
+                                textFormat: TextEdit.MarkdownText
+                                onLinkActivated: link => Qt.openUrlExternally(link)
                                 wrapMode: TextEdit.Wrap
                                 color: FiliTheme.text
                                 font { family: FiliTheme.font; pixelSize: FiliTheme.size }

@@ -9,7 +9,8 @@
 // fili-ai sessions          sessions as JSON (the daemon must be running)
 // fili-ai send ID TEXT    message to a session, reply printed on the output (tests in a terminal)
 // fili-ai mcp ID          MCP server (standard input/output) started by the agent: "approve" tool of
-// --permission-prompt-tool, passes each permission request to the drawer and waits for the answer
+// --permission-prompt-tool, passes each permission request to the drawer and waits for the answer; "ask_user" tool: a
+// form (title, fields choice | multi | confirm | text) shown in the drawer, the agent gets the values
 // Socket: $XDG_RUNTIME_DIR/fili-ai/sock, one JSON line per message.
 // client -> daemon: {"op":"new"} {"op":"open","id"} {"op":"send","id","text"} {"op":"stop","id"}
 // {"op":"rename","id","title"} {"op":"archive","id"} (keeps the history: archived)
@@ -18,12 +19,15 @@
 // {"op":"scope","id","on"} scopes the session to its linked application: each message carries the instruction to stay in it
 // {"op":"send",…,"context":true} attaches the context noted by Mod+Y (context.json) to the message to the agent
 // {"op":"ask","id","rid","tool","input"} (MCP server: permission request, the connection waits for the answer)
+// {"op":"ask","id","rid","tool":"ask_user","form":{title,fields}} the same for a form; {"op":"answer","rid","allow":true,"values":{id:value}}
+// answers it (allow false: dismissed)
 // daemon -> clients: {"ev":"sessions","sessions":[{id,title,state,updated,link,archived,icon}]} {"ev":"history","id","items":[...]}
 // {"ev":"msg","id","role":"user"|"assistant","text"} {"ev":"tool","id","name","summary"}
 // {"ev":"delta","id","text"} (text being written, not kept) {"ev":"state","id","state"}
 // {"ev":"note","id","code"} (interrupted, error:…)
 // {"ev":"queue","id","items":[text]} messages written during a turn, sent at the end of the turn (emptied on interruption)
 // {"ev":"ask","id","rid","tool","summary","status":"pending"|"allowed"|"denied"|"cancelled"} permission asked
+// (a form: tool "ask_user", summary = its title, "form":{title,fields} and, once answered, "values")
 // then settled (the settled one is kept in the history); session state: idle | working | waiting
 // History: ~/.local/state/filigrane/chat/<id>.jsonl (msg and tool), index sessions.json. The context of the agent
 // is that of Claude Code (`--resume ID`): a stopped agent (idle, restart) resumes where it was.
@@ -148,6 +152,7 @@ struct Ask {
     rid: String,
     tool: String,
     summary: String,
+    form: Json, // the fields of an ask_user form, Null for a permission
     stream: UnixStream, // connection of the MCP server, which waits for the answer
     client: u64,
 }
@@ -291,6 +296,11 @@ fn msg(id: &str, role: &str, text: &str) -> Json {
 }
 
 fn ask_json(id: &str, rid: &str, tool: &str, summary: &str, status: &str) -> Json {
+    ask_form_json(id, rid, tool, summary, status, &Json::Null, &Json::Null)
+}
+
+// An ask event; a form (ask_user) also carries its fields and, once answered, the values
+fn ask_form_json(id: &str, rid: &str, tool: &str, summary: &str, status: &str, form: &Json, values: &Json) -> Json {
     let mut j = Json::obj();
     j.set("ev", "ask");
     j.set("id", id);
@@ -298,11 +308,54 @@ fn ask_json(id: &str, rid: &str, tool: &str, summary: &str, status: &str) -> Jso
     j.set("tool", tool);
     j.set("summary", summary);
     j.set("status", status);
+    if !form.is_null() {
+        j.set("form", form);
+    }
+    if !values.is_null() {
+        j.set("values", values);
+    }
+    j
+}
+
+// Keeps what the window can draw of the arguments of ask_user: a title and up to 12 fields (id, type, label, options, default)
+fn clean_form(args: &Json) -> Json {
+    let cut = |v: &Json, n: usize| -> String { v.str().unwrap_or("").chars().take(n).collect() };
+    let mut fields = Vec::new();
+    if let Json::Arr(a) = args.get("fields") {
+        for (i, f) in a.iter().take(12).enumerate() {
+            let kind = match f.get("type").str().unwrap_or("text") {
+                k @ ("choice" | "multi" | "confirm" | "text") => k,
+                _ => "text",
+            };
+            let mut o = Json::obj();
+            let id = cut(f.get("id"), 40);
+            o.set("id", if id.is_empty() { format!("f{i}") } else { id });
+            o.set("type", kind);
+            o.set("label", cut(f.get("label"), 200));
+            if kind == "choice" || kind == "multi" {
+                let opts: Vec<Json> = match f.get("options") {
+                    Json::Arr(v) => v.iter().take(20).filter_map(|x| x.str().map(|t| Json::from(t.chars().take(100).collect::<String>()))).collect(),
+                    _ => Vec::new(),
+                };
+                if opts.is_empty() {
+                    continue; // nothing to choose from
+                }
+                o.set("options", Json::Arr(opts));
+            }
+            if !f.get("default").is_null() {
+                o.set("default", f.get("default"));
+            }
+            fields.push(o);
+        }
+    }
+    let mut j = Json::obj();
+    j.set("title", cut(args.get("title"), 200));
+    j.set("fields", Json::Arr(fields));
     j
 }
 
 // Settles a request: the answer goes to the MCP server, the result is kept in the history
-fn resolve_ask(d: &mut Daemon, rid: &str, status: &str) {
+fn resolve_ask(d: &mut Daemon, rid: &str, status: &str, values: &Json) {
     let Some((sid, i)) = d.sessions.iter().find_map(|s| s.asks.iter().position(|a| a.rid == rid).map(|i| (s.id.clone(), i)))
     else {
         return;
@@ -314,9 +367,12 @@ fn resolve_ask(d: &mut Daemon, rid: &str, status: &str) {
         a.set("ev", "answer");
         a.set("rid", rid);
         a.set("allow", status == "allowed");
+        if !values.is_null() {
+            a.set("values", values);
+        }
         let _ = writeln!(ask.stream, "{a}");
     }
-    store(d, &ask_json(&sid, rid, &ask.tool, &ask.summary, status));
+    store(d, &ask_form_json(&sid, rid, &ask.tool, &ask.summary, status, &ask.form, values));
     let more = d.session(&sid).is_some_and(|s| !s.asks.is_empty());
     // Only a session that was waiting resumes (a request on an idle session does not make it work)
     if d.session(&sid).is_some_and(|s| s.state == "waiting") {
@@ -418,6 +474,8 @@ fn spawn_agent(d: &mut Daemon, id: &str) -> Result<(), String> {
     } else {
         cmd.args(&c.args);
     }
+    // ask_user only shows questions in the drawer: no permission prompt for it (the user answers the form itself)
+    cmd.args(["--allowedTools", "mcp__fili__ask_user"]);
     // The prompt ships with the package (share/fili-ai/chat-prompt.md); the one of the repository is the older place
     let prompt = package_file("chat-prompt.md").unwrap_or_else(|| PathBuf::from(&c.dir).join("agents/chat-prompt.md"));
     if prompt.exists() {
@@ -853,7 +911,7 @@ fn op_history(d: &mut Daemon, client: u64, id: &str) {
     d.send_to(client, &j.to_string());
     let asks: Vec<String> = d
         .session(id)
-        .map(|s| s.asks.iter().map(|a| ask_json(id, &a.rid, &a.tool, &a.summary, "pending").to_string()).collect())
+        .map(|s| s.asks.iter().map(|a| ask_form_json(id, &a.rid, &a.tool, &a.summary, "pending", &a.form, &Json::Null).to_string()).collect())
         .unwrap_or_default();
     for a in asks {
         d.send_to(client, &a);
@@ -899,7 +957,8 @@ fn handle(client: u64, line: &str) {
         "send" => op_send(d, &id, req.get("text").str().unwrap_or(""), req.get("context").truthy()),
         "answer" => {
             let st = if req.get("allow").truthy() { "allowed" } else { "denied" };
-            resolve_ask(d, req.get("rid").str().unwrap_or(""), st);
+            // A form is answered with its values (allow: sent); "values" is ignored for a permission
+            resolve_ask(d, req.get("rid").str().unwrap_or(""), st, req.get("values"));
         }
         "ask" => {
             // The connection becomes that of the MCP server: it no longer receives broadcasts, only its answer
@@ -907,13 +966,14 @@ fn handle(client: u64, line: &str) {
             let (_, stream) = d.clients.remove(pos);
             let input = req.get("input");
             let (rid, tool) = (req.get("rid").str().unwrap_or("").to_string(), req.get("tool").str().unwrap_or("?").to_string());
-            let summary = tool_summary(input);
+            let form = if tool == "ask_user" { clean_form(req.get("form")) } else { Json::Null };
+            let summary = if form.is_null() { tool_summary(input) } else { form.get("title").str().unwrap_or("").to_string() };
             if d.session(&id).is_none() {
                 return;
             }
-            let line = ask_json(&id, &rid, &tool, &summary, "pending").to_string();
+            let line = ask_form_json(&id, &rid, &tool, &summary, "pending", &form, &Json::Null).to_string();
             if let Some(s) = d.session(&id) {
-                s.asks.push(Ask { rid, tool, summary, stream, client });
+                s.asks.push(Ask { rid, tool, summary, form, stream, client });
             }
             d.broadcast(&line);
             if d.session(&id).is_some_and(|s| s.state != "idle") {
@@ -925,11 +985,11 @@ fn handle(client: u64, line: &str) {
                 let pending: Vec<String> =
                     d.session(&id).map(|s| s.asks.iter().map(|a| a.rid.clone()).collect()).unwrap_or_default();
                 for rid in pending {
-                    let (tool, summary) = d
+                    let (tool, summary, form) = d
                         .session(&id)
-                        .and_then(|s| s.asks.iter().find(|a| a.rid == rid).map(|a| (a.tool.clone(), a.summary.clone())))
-                        .unwrap_or_default();
-                    store(d, &ask_json(&id, &rid, &tool, &summary, "cancelled"));
+                        .and_then(|s| s.asks.iter().find(|a| a.rid == rid).map(|a| (a.tool.clone(), a.summary.clone(), a.form.clone())))
+                        .unwrap_or((String::new(), String::new(), Json::Null));
+                    store(d, &ask_form_json(&id, &rid, &tool, &summary, "cancelled", &form, &Json::Null));
                 }
                 if let Some(s) = d.session(&id) {
                     kill_agent(s);
@@ -998,7 +1058,7 @@ fn serve(stream: UnixStream) {
         let rids: Vec<String> =
             d.sessions.iter().flat_map(|s| s.asks.iter().filter(|a| a.client == client).map(|a| a.rid.clone())).collect();
         for rid in rids {
-            resolve_ask(d, &rid, "cancelled");
+            resolve_ask(d, &rid, "cancelled", &Json::Null);
         }
     });
 }
@@ -1085,8 +1145,13 @@ fn mcp(sid: &str) -> Result<(), String> {
                 t.set("name", "approve");
                 t.set("description", "Ask the user in the Filigrane chat drawer whether a tool call may run");
                 t.set("inputSchema", schema);
+                let form = Json::parse(r#"{"type":"object","properties":{"title":{"type":"string","description":"The question, one short sentence"},"fields":{"type":"array","maxItems":12,"items":{"type":"object","properties":{"id":{"type":"string","description":"Key of the value in the answer"},"type":{"type":"string","enum":["choice","multi","confirm","text"],"description":"choice: one option (radio buttons); multi: several options (checkboxes); confirm: yes or no; text: free text"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"description":"For choice and multi"},"default":{"description":"Initial value: an option, a list of options (multi), a boolean (confirm) or a string (text)"}},"required":["id","type","label"]}}},"required":["title","fields"]}"#).unwrap_or(Json::Null);
+                let mut f = Json::obj();
+                f.set("name", "ask_user");
+                f.set("description", "Ask the user a few structured questions in the Filigrane chat drawer (choices, checkboxes, yes/no, short text) and wait for the answers. Use it when you need a decision among a few options or several missing parameters; ask a plain question in your reply when one sentence is enough. Returns {\"answered\":true,\"values\":{id:value}} or {\"answered\":false} when the user dismissed it.");
+                f.set("inputSchema", form);
                 let mut r = Json::obj();
-                r.set("tools", Json::Arr(vec![t]));
+                r.set("tools", Json::Arr(vec![t, f]));
                 reply(&id, r);
             }
             "tools/call" => {
@@ -1094,8 +1159,9 @@ fn mcp(sid: &str) -> Result<(), String> {
                 let sid = sid.to_string();
                 let reply = reply.clone();
                 let args = req.path(&["params", "arguments"]).clone();
+                let form = req.path(&["params", "name"]).str() == Some("ask_user");
                 thread::spawn(move || {
-                    let verdict = ask_user(&sid, &args);
+                    let verdict = if form { ask_form(&sid, &args) } else { ask_user(&sid, &args) };
                     let mut c = Json::obj();
                     c.set("type", "text");
                     c.set("text", verdict.to_string());
@@ -1142,6 +1208,40 @@ fn ask_user(sid: &str, args: &Json) -> Json {
         }
     }
     deny("The request was cancelled")
+}
+
+// Asks the daemon a form (ask_user) and waits for the values; dismissed or without a daemon: {"answered":false}
+fn ask_form(sid: &str, args: &Json) -> Json {
+    let none = |why: &str| {
+        let mut v = Json::obj();
+        v.set("answered", false);
+        v.set("reason", why);
+        v
+    };
+    let Ok(mut s) = connect() else { return none("fili-ai is not running") };
+    let rid = uuid();
+    let mut j = Json::obj();
+    j.set("op", "ask");
+    j.set("id", sid);
+    j.set("rid", rid.as_str());
+    j.set("tool", "ask_user");
+    j.set("form", args);
+    if writeln!(s, "{j}").is_err() {
+        return none("fili-ai is not reachable");
+    }
+    for line in BufReader::new(s).lines().map_while(Result::ok) {
+        let Some(a) = Json::parse(&line) else { continue };
+        if a.get("ev").str() == Some("answer") && a.get("rid").str() == Some(&rid) {
+            if a.get("allow").truthy() {
+                let mut v = Json::obj();
+                v.set("answered", true);
+                v.set("values", a.get("values"));
+                return v;
+            }
+            return none("The user dismissed the questions");
+        }
+    }
+    none("The request was cancelled")
 }
 
 // ───── user commands ─────
@@ -1226,6 +1326,26 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_form_keeps_what_the_window_can_draw() {
+        let args = Json::parse(r#"{"title":"Which?","fields":[
+            {"id":"a","type":"multi","label":"Pick","options":["x","y",3]},
+            {"type":"weird","label":"Why"},
+            {"id":"empty","type":"choice","label":"None","options":[]},
+            {"id":"c","type":"confirm","label":"Sure?","default":true}]}"#)
+        .unwrap();
+        let f = clean_form(&args);
+        assert_eq!(f.get("title").str(), Some("Which?"));
+        let Json::Arr(fields) = f.get("fields") else { panic!("fields") };
+        // The choice without options is dropped, the unknown type becomes text and gets an id
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[0].get("options"), &Json::Arr(vec!["x".into(), "y".into()]));
+        assert_eq!((fields[1].get("type").str(), fields[1].get("id").str()), (Some("text"), Some("f1")));
+        assert_eq!(fields[2].get("default"), &Json::Bool(true));
+        // Not an object of fields: an empty form, never a panic
+        assert_eq!(clean_form(&Json::Null).get("fields"), &Json::Arr(vec![]));
+    }
 
     #[test]
     fn brief_reads_default_and_app_files_and_refuses_odd_names() {

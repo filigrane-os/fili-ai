@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- The answers of Lia are shown as markdown (lists, bold, code, tables, links) in the bubbles and while they are written.
+- New `ask_user` tool: Lia can ask structured questions (one choice, several choices, yes/no, short text). The drawer shows a
+  form, the answers go back to the agent, and the settled form stays in the history. Claude only for now; the brief tells
+  Lia when to use it. Plan: `docs/plan-ask-user.md`.
+
 ## 0.4.3
 
 - New icon: a portrait of Lia in a framed tile.

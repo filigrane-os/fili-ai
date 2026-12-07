@@ -59,21 +59,34 @@ Item {
             agent.aiSeen();
         }
     }
+    // A window title without the activity indicator Claude Code puts in front of its subject (✳ ◐ ⠋...)
+    function aiBare(title) {
+        return (title ?? "").replace(/^[\u2000-\u2bff\s]+/, "");
+    }
+    // Looked at: in a terminal with tabs (Aéroport, herdr) the window title follows the tab shown, so it must be the
+    // session's one; else its window has the focus (same rule as fili-ai-session)
+    function aiWatched(s, focused, windows) {
+        if (s.term === undefined && s.herdr === undefined)
+            return s.window !== undefined && s.window === focused;
+        return !!s.title && aiBare(windows?.[focused]?.title) === s.title;
+    }
     function aiSeen() {
         for (const s of aiData.sessions ?? [])
-            if (s.attention && s.window !== undefined && s.window === Niri.focusedId)
+            if (s.attention && aiWatched(s, Niri.focusedId, Niri.windows))
                 FiliTheme.run(FiliTheme.tool("fili-ai-session") + " seen " + s.id);
     }
-    // Name of a session: title of its window (subject given by Claude Code, without its activity indicator ✳ ◐ ⠋...), else its folder
-    function aiName(s, windows) {
-        const title = (windows?.[s.window]?.title ?? "").replace(/^[\u2000-\u2bff\s]+/, "");
-        return title || (s.cwd ?? "").split("/").filter(x => x).pop() || "~";
+    // Name of a session: the title Claude Code gave it, else its folder (never the window title: one window, many tabs)
+    function aiName(s) {
+        return s.title || (s.cwd ?? "").split("/").filter(x => x).pop() || "~";
     }
     // Plan limit line: usage, reset, gauge and steady-pace mark (elapsed part of the window: 5 h or 7 days),
     // like the "pace" of the agents panel of Omarchy
     function aiLimit(label, l, span, fmt, now) {
         if (!l || l.used_percentage === undefined)
             return null;
+        // Window over since the last reading: nothing used until an agent says otherwise
+        if (l.resets_at && l.resets_at <= now)
+            return [label, "0 %", { value: 0, mark: -1 }];
         const reset = l.resets_at ? " · " + FiliI18n.tr("resets %1", FiliI18n.locale.toString(new Date(l.resets_at * 1000), fmt)) : "";
         const mark = l.resets_at ? 1 - (l.resets_at - now) / span : -1;
         return [label, Math.round(l.used_percentage) + " %" + reset, { value: l.used_percentage / 100, mark: mark }];
@@ -83,7 +96,7 @@ Item {
         const icon = String.fromCodePoint(0xf06a9);
         const sessions = data?.sessions ?? [];
         // A session being looked at no longer calls for attention
-        const calls = sessions.filter(s => s.attention && s.window !== focused);
+        const calls = sessions.filter(s => s.attention && !aiWatched(s, focused, windows));
         const rows = sessions.slice(0, 6).map(s => {
             const state = { working: FiliI18n.tr("working"), waiting: FiliI18n.tr("waiting for you"), done: FiliI18n.tr("finished") }[s.state] ?? FiliI18n.tr("ready");
             const parts = [state];
@@ -93,7 +106,7 @@ Item {
                 parts.push(FiliI18n.num(s.cost, 2) + " $");
             if (s.model)
                 parts.push(s.model);
-            return [aiName(s, windows), parts.join(" · ")];
+            return [aiName(s), parts.join(" · ")];
         });
         const waitMsg = sessions.find(s => s.state === "waiting" && s.message)?.message;
         if (waitMsg)

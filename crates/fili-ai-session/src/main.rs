@@ -5,9 +5,11 @@
 // fili-ai-session statusline  Claude Code status line (JSON on the input): notes context, cost and limits, then
 // prints the line (model, effort, folder, branch, context fill)
 // fili-ai-session focus [ID]  click on the bar: the session that waits (else the last one; again: the next) takes
-// the focus; no session with a window: fili-ai like Mod+Y
+// the focus, down to its Aéroport tab or herdr pane; no reachable session: fili-ai like Mod+Y
 // fili-ai-session new         new session (like Mod+Y)
 // fili-ai-session seen ID     the user looked at session ID (its window has the focus): no more highlight
+// One session per agent process (/clear and /resume replace it). Its name is the title Claude Code gives it (read from
+// the end of the transcript), never the window title: one terminal window holds many sessions.
 // State: $XDG_RUNTIME_DIR/fili-ai/state.json (tmpfs) {sessions: [...], limits}, read by the fili-bar (BarState.qml,
 // inotify), rewritten only when it changes; a single writer at a time (lock). States: working, waiting
 // (permission or question), done (turn finished without the window having the focus), idle. A session whose agent died
@@ -23,7 +25,7 @@ use json::Json;
 use std::{
     env,
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -47,8 +49,46 @@ fn niri(req: &str) -> Option<Json> {
     (!ok.is_null()).then(|| ok.clone())
 }
 
-fn focused_window() -> Option<i64> {
-    niri("\"FocusedWindow\"")?.get("FocusedWindow").get("id").int()
+struct Focused {
+    id: i64,
+    title: String,
+}
+
+fn focused_window() -> Option<Focused> {
+    let reply = niri("\"FocusedWindow\"")?;
+    let w = reply.get("FocusedWindow");
+    Some(Focused { id: w.get("id").int()?, title: w.get("title").str().unwrap_or("").to_string() })
+}
+
+// A window title without the activity indicator Claude Code puts in front of its subject (✳ ◐ ⠋...)
+fn bare(title: &str) -> &str {
+    title.trim_start_matches(|c: char| c.is_whitespace() || ('\u{2000}'..='\u{2bff}').contains(&c))
+}
+
+// Whether the user is looking at the session. In a terminal with tabs (Aéroport, herdr) the window is not enough: its
+// title follows the tab shown, so it must be the session's one
+fn watched(s: &Json, focused: Option<&Focused>) -> bool {
+    let Some(f) = focused else { return false };
+    if s.get("term").is_null() && s.get("herdr").is_null() {
+        return s.get("window").int() == Some(f.id);
+    }
+    s.get("title").str().is_some_and(|t| t == bare(&f.title))
+}
+
+// Title of the session: the last one given by the user (/rename), else the last one generated, from the end of the
+// transcript (Claude Code repeats these records as the conversation goes)
+fn title_of(transcript: &str) -> Option<String> {
+    let mut f = File::open(transcript).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(256 * 1024))).ok()?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).ok()?;
+    let tail = String::from_utf8_lossy(&tail);
+    let last = |kind: &str, key: &str| {
+        let start = format!("{{\"type\":\"{kind}\"");
+        tail.lines().rev().filter(|l| l.starts_with(&start)).find_map(|l| Json::parse(l)?.get(key).str().map(String::from))
+    };
+    last("custom-title", "customTitle").or_else(|| last("ai-title", "aiTitle")).filter(|t| !t.is_empty())
 }
 
 // ───── processus ─────
@@ -137,7 +177,6 @@ impl Store {
             let mut s = Json::obj();
             s.set("id", id);
             s.set("agent", "claude");
-            s.set("pid", agent_pid());
             self.sessions().push(s);
         }
         let s = self.find(id).expect("session");
@@ -147,6 +186,33 @@ impl Store {
             s.set("window", w);
         }
         s
+    }
+
+    // Notes where the session runs now (process, Aéroport session, herdr pane) and its title; the other sessions of the
+    // same process are over (/clear, /resume)
+    fn locate(&mut self, id: &str, place: &Place, input: &Json) {
+        if let Some(pid) = place.pid {
+            self.sessions().retain(|s| s.get("id").str() == Some(id) || s.get("pid").int() != Some(pid));
+        }
+        let s = self.session(id);
+        if let Some(pid) = place.pid
+            && s.get("pid").int() != Some(pid)
+        {
+            s.set("pid", pid);
+            s.remove("window");
+            if let Some(w) = window_of(pid) {
+                s.set("window", w);
+            }
+        }
+        // Inside herdr, FILI_TERM_SESSION is the one the herdr server was started from: not this session's
+        match (&place.herdr, place.term) {
+            (Some(pane), _) => s.set("herdr", pane.as_str()),
+            (None, Some(term)) => s.set("term", term),
+            (None, None) => {}
+        }
+        if let Some(t) = input.get("transcript_path").str().and_then(title_of) {
+            s.set("title", t.as_str());
+        }
     }
 
     // Removes the sessions whose agent died, sorts (most recent first) and rewrites the file if it changed
@@ -167,6 +233,24 @@ impl Store {
     }
 }
 
+// Where the agent that calls us runs
+#[derive(Default)]
+struct Place {
+    pid: Option<i64>,
+    term: Option<i64>,
+    herdr: Option<String>,
+}
+
+impl Place {
+    fn here() -> Place {
+        Place {
+            pid: agent_pid(),
+            term: env::var("FILI_TERM_SESSION").ok().and_then(|v| v.parse().ok()),
+            herdr: env::var("HERDR_PANE_ID").ok().filter(|v| !v.is_empty()),
+        }
+    }
+}
+
 // ───── hooks ─────
 
 struct Notice {
@@ -181,7 +265,7 @@ fn project(cwd: &str) -> String {
 }
 
 // Applies a hook event to the state; focused: window that has the focus (requested only when needed)
-fn apply_hook(st: &mut Store, input: &Json, t: i64, focused: impl Fn() -> Option<i64>) -> Option<Notice> {
+fn apply_hook(st: &mut Store, input: &Json, place: &Place, t: i64, focused: impl Fn() -> Option<Focused>) -> Option<Notice> {
     let id = input.get("session_id").str()?.to_string();
     let event = input.get("hook_event_name").str().unwrap_or("");
     let cwd = input.get("cwd").str().unwrap_or("").to_string();
@@ -194,6 +278,7 @@ fn apply_hook(st: &mut Store, input: &Json, t: i64, focused: impl Fn() -> Option
     {
         return None;
     }
+    st.locate(&id, place, input);
     let s = st.session(&id);
     if !cwd.is_empty() {
         s.set("cwd", cwd.as_str());
@@ -214,9 +299,8 @@ fn apply_hook(st: &mut Store, input: &Json, t: i64, focused: impl Fn() -> Option
         "PostToolUse" if s.get("state").str() != Some("working") => set(s, "working", false, ""),
         "Notification" => {
             let msg = input.get("message").str().unwrap_or("").to_string();
-            let win = s.get("window").int();
             // The user is looking at the session: calm icon, no notification
-            let watched = win.is_some() && win == focused();
+            let watched = watched(s, focused().as_ref());
             set(s, "waiting", !watched, &msg);
             if !watched {
                 let body = if msg.is_empty() { tr("A question is waiting").to_string() } else { msg };
@@ -229,8 +313,7 @@ fn apply_hook(st: &mut Store, input: &Json, t: i64, focused: impl Fn() -> Option
             }
         }
         "Stop" => {
-            let win = s.get("window").int();
-            if win.is_some() && win == focused() {
+            if watched(s, focused().as_ref()) {
                 set(s, "idle", false, "");
             } else {
                 set(s, "done", true, "");
@@ -265,8 +348,9 @@ fn notify(n: Notice) {
 
 // Notes context, cost, model and plan limits (kept after the session, time of the reading updated when
 // they change or every 5 min)
-fn apply_status(st: &mut Store, input: &Json, t: i64) {
+fn apply_status(st: &mut Store, input: &Json, place: &Place, t: i64) {
     let Some(id) = input.get("session_id").str() else { return };
+    st.locate(id, place, input);
     let s = st.session(id);
     for (key, path) in [
         ("model", &["model", "display_name"][..]),
@@ -287,16 +371,36 @@ fn apply_status(st: &mut Store, input: &Json, t: i64) {
     if s.get("updated").is_null() {
         s.set("updated", t);
     }
-    let rl = input.get("rate_limits");
-    if !rl.is_null() {
-        let mut old = st.state.get("limits").clone();
-        let seen = old.get("seen").int().unwrap_or(0);
-        old.remove("seen");
-        if &old != rl || t - seen >= 300 {
-            let mut l = rl.clone();
-            l.set("seen", t);
-            st.state.set("limits", l);
+    apply_limits(st, input.get("rate_limits"), t);
+}
+
+// The plan limits are shared by every session, but each one only knows them as of its own last answer, and may send only
+// one of the two windows: merged window by window, an older reading never replaces a newer one (the usage only grows
+// until the window resets)
+fn apply_limits(st: &mut Store, rl: &Json, t: i64) {
+    let mut limits = st.state.get("limits").clone();
+    if limits.is_null() {
+        limits = Json::obj();
+    }
+    let (mut read, mut changed) = (false, false);
+    for key in ["five_hour", "seven_day"] {
+        let new = rl.get(key);
+        let Some(used) = new.get("used_percentage").num() else { continue };
+        let old = limits.get(key);
+        let (reset, old_reset) = (new.get("resets_at").int().unwrap_or(0), old.get("resets_at").int().unwrap_or(0));
+        if reset < old_reset || (reset == old_reset && old.get("used_percentage").num().is_some_and(|u| used < u)) {
+            continue;
         }
+        read = true;
+        if old != new {
+            let new = new.clone();
+            limits.set(key, &new);
+            changed = true;
+        }
+    }
+    if changed || (read && t - limits.get("seen").int().unwrap_or(0) >= 300) {
+        limits.set("seen", t);
+        st.state.set("limits", &limits);
     }
 }
 
@@ -364,11 +468,16 @@ fn status_line(input: &Json) -> String {
 
 // ───── click on the bar ─────
 
-// Session to show: the requested ID, else the ones that wait first then the most recent; the one that already has the focus
-// hands over to the next. Only the sessions that have a window: (id, window)
-fn pick(state: &Json, want: Option<&str>, focused: Option<i64>) -> Option<(String, i64)> {
+// Whether a click can reach the session
+fn reachable(s: &Json) -> bool {
+    !s.get("window").is_null() || !s.get("term").is_null() || !s.get("herdr").is_null()
+}
+
+// Session to show: the requested ID, else the ones that wait first then the most recent; the one being looked at hands
+// over to the next
+fn pick(state: &Json, want: Option<&str>, focused: Option<&Focused>) -> Option<Json> {
     let Json::Arr(all) = state.get("sessions") else { return None };
-    let with: Vec<&Json> = all.iter().filter(|s| s.get("window").int().is_some()).collect();
+    let with: Vec<&Json> = all.iter().filter(|s| reachable(s)).collect();
     let order: Vec<&Json> = with
         .iter()
         .filter(|s| s.get("attention").truthy())
@@ -377,12 +486,45 @@ fn pick(state: &Json, want: Option<&str>, focused: Option<i64>) -> Option<(Strin
         .collect();
     let chosen = match want {
         Some(id) => order.iter().find(|s| s.get("id").str() == Some(id)).copied(),
-        None => match order.iter().position(|s| s.get("window").int() == focused && focused.is_some()) {
+        None => match order.iter().position(|s| watched(s, focused)) {
             Some(i) => order.get((i + 1) % order.len()).copied(),
             None => order.first().copied(),
         },
     }?;
-    Some((chosen.get("id").str()?.to_string(), chosen.get("window").int()?))
+    Some(chosen.clone())
+}
+
+fn quiet(program: &str, args: &[&str]) -> bool {
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+// Brings the session on screen. A terminal with tabs does it itself (its tab, then its window); else its niri window
+fn show(s: &Json) {
+    if let Some(pane) = s.get("herdr").str() {
+        // herdr may run in an ordinary tab, which show-pane does not know: its window is focused below in every case (a
+        // window mirroring herdr takes the focus back right after)
+        quiet("herdr", &["agent", "focus", pane]);
+        quiet("fili-term", &["ctl", "show-pane", pane]);
+    } else if let Some(term) = s.get("term").int()
+        && quiet("fili-term", &["ctl", "show-session", &term.to_string()])
+    {
+        return;
+    }
+    // Plain terminal, or an Aéroport that cannot be asked: the window showing that title, else the one of the process
+    let title = s.get("title").str();
+    let by_title = niri("\"Windows\"").and_then(|r| match r.get("Windows") {
+        Json::Arr(a) => a.iter().find(|w| w.get("title").str().map(bare) == title && title.is_some())?.get("id").int(),
+        _ => None,
+    });
+    if let Some(win) = by_title.or_else(|| s.get("pid").int().and_then(window_of)) {
+        niri(&format!("{{\"Action\":{{\"FocusWindow\":{{\"id\":{win}}}}}}}"));
+    }
 }
 
 fn seen(st: &mut Store, id: &str) {
@@ -420,7 +562,7 @@ fn main() {
             }
             let input = stdin_json();
             let mut st = Store::open();
-            let notice = apply_hook(&mut st, &input, now(), focused_window);
+            let notice = apply_hook(&mut st, &input, &Place::here(), now(), focused_window);
             st.save();
             drop(st);
             if let Some(n) = notice {
@@ -431,7 +573,7 @@ fn main() {
             let input = stdin_json();
             {
                 let mut st = Store::open();
-                apply_status(&mut st, &input, now());
+                apply_status(&mut st, &input, &Place::here(), now());
                 st.save();
             }
             print!("{}", status_line(&input));
@@ -440,12 +582,12 @@ fn main() {
             let want = args.get(1).map(String::as_str);
             let mut st = Store::open();
             st.save();
-            match pick(&st.state, want, focused_window()) {
-                Some((id, win)) => {
-                    seen(&mut st, &id);
+            match pick(&st.state, want, focused_window().as_ref()) {
+                Some(s) => {
+                    seen(&mut st, s.get("id").str().unwrap_or(""));
                     st.save();
                     drop(st);
-                    niri(&format!("{{\"Action\":{{\"FocusWindow\":{{\"id\":{win}}}}}}}"));
+                    show(&s);
                 }
                 None if want.is_none() => launch(),
                 None => {}
@@ -478,8 +620,11 @@ mod tests {
             state: Json::parse(state).unwrap(),
         }
     }
+    fn win(id: i64, title: &str) -> Focused {
+        Focused { id, title: title.into() }
+    }
     fn hook(st: &mut Store, s: &str, focused: Option<i64>) -> Option<Notice> {
-        apply_hook(st, &Json::parse(s).unwrap(), 100, || focused)
+        apply_hook(st, &Json::parse(s).unwrap(), &Place::default(), 100, || focused.map(|id| win(id, "")))
     }
     fn state_of(st: &mut Store, id: &str) -> (String, bool) {
         let s = st.find(id).unwrap();
@@ -526,10 +671,10 @@ mod tests {
     fn status_keeps_limits() {
         let mut st = store(r#"{"sessions":[{"id":"a","pid":1,"window":7}]}"#);
         let input = Json::parse(r#"{"session_id":"a","model":{"display_name":"Opus"},"context_window":{"used_percentage":42.5},"cost":{"total_cost_usd":1.5},"rate_limits":{"five_hour":{"used_percentage":34,"resets_at":5}}}"#).unwrap();
-        apply_status(&mut st, &input, 1000);
-        apply_status(&mut st, &input, 1100);
+        apply_status(&mut st, &input, &Place::default(), 1000);
+        apply_status(&mut st, &input, &Place::default(), 1100);
         assert_eq!(st.state.path(&["limits", "seen"]).int(), Some(1000));
-        apply_status(&mut st, &input, 1300);
+        apply_status(&mut st, &input, &Place::default(), 1300);
         assert_eq!(st.state.path(&["limits", "seen"]).int(), Some(1300));
         let s = st.find("a").unwrap();
         assert_eq!((s.get("model").str(), s.get("ctx").num(), s.get("cost").num()), (Some("Opus"), Some(42.5), Some(1.5)));
@@ -538,12 +683,52 @@ mod tests {
     #[test]
     fn pick_order() {
         let st =
-            Json::parse(r#"{"sessions":[{"id":"a","window":1},{"id":"b","window":2,"attention":true},{"id":"c"}]}"#).unwrap();
-        assert_eq!(pick(&st, None, None), Some(("b".into(), 2)));
-        assert_eq!(pick(&st, None, Some(2)), Some(("a".into(), 1)));
-        assert_eq!(pick(&st, None, Some(1)), Some(("b".into(), 2)));
-        assert_eq!(pick(&st, Some("c"), None), None);
-        assert_eq!(pick(&Json::parse(r#"{"sessions":[]}"#).unwrap(), None, None), None);
+            Json::parse(r#"{"sessions":[{"id":"a","window":1},{"id":"b","term":2,"title":"B","attention":true},{"id":"c"}]}"#)
+                .unwrap();
+        let id = |want, f: Option<Focused>| pick(&st, want, f.as_ref()).and_then(|s| s.get("id").str().map(String::from));
+        assert_eq!(id(None, None), Some("b".into()));
+        assert_eq!(id(None, Some(win(9, "◐ B"))), Some("a".into()));
+        assert_eq!(id(None, Some(win(1, ""))), Some("b".into()));
+        assert_eq!(id(Some("c"), None), None);
+        assert_eq!(pick(&Json::parse(r#"{"sessions":[]}"#).unwrap(), None, None).map(|_| ()), None);
+    }
+
+    #[test]
+    fn other_tab_of_the_window_is_not_watched() {
+        let s = Json::parse(r#"{"window":7,"term":3,"title":"Fix the bar"}"#).unwrap();
+        assert!(watched(&s, Some(&win(7, "✳ Fix the bar"))));
+        assert!(!watched(&s, Some(&win(7, "photocraft"))));
+    }
+
+    #[test]
+    fn one_session_per_process() {
+        let mut st = store(r#"{"sessions":[{"id":"old","pid":42},{"id":"other","pid":43}]}"#);
+        let place = Place { pid: Some(42), term: Some(5), herdr: None };
+        apply_status(&mut st, &Json::parse(r#"{"session_id":"new"}"#).unwrap(), &place, 100);
+        assert!(st.find("old").is_none() && st.find("other").is_some());
+        assert_eq!(st.find("new").unwrap().get("term").int(), Some(5));
+    }
+
+    #[test]
+    fn title_from_the_transcript() {
+        let path = env::temp_dir().join(format!("fili-ai-title-{}.jsonl", std::process::id()));
+        fs::write(&path, "{\"type\":\"ai-title\",\"aiTitle\":\"First\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"Last\"}\n").unwrap();
+        assert_eq!(title_of(path.to_str().unwrap()), Some("Last".into()));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn stale_or_partial_limits_do_not_erase() {
+        let mut st = store(r#"{"sessions":[]}"#);
+        let limits = |s: &str| Json::parse(s).unwrap();
+        apply_limits(&mut st, &limits(r#"{"five_hour":{"used_percentage":30,"resets_at":50},"seven_day":{"used_percentage":40,"resets_at":90}}"#), 1000);
+        apply_limits(&mut st, &limits(r#"{}"#), 2000);
+        apply_limits(&mut st, &limits(r#"{"five_hour":{"used_percentage":10,"resets_at":50}}"#), 2000);
+        apply_limits(&mut st, &limits(r#"{"five_hour":{"used_percentage":99,"resets_at":20}}"#), 2000);
+        assert_eq!(st.state.path(&["limits", "five_hour", "used_percentage"]).num(), Some(30.0));
+        assert_eq!(st.state.path(&["limits", "seven_day", "used_percentage"]).num(), Some(40.0));
+        apply_limits(&mut st, &limits(r#"{"five_hour":{"used_percentage":2,"resets_at":70}}"#), 3000);
+        assert_eq!(st.state.path(&["limits", "five_hour", "used_percentage"]).num(), Some(2.0));
     }
 
     #[test]

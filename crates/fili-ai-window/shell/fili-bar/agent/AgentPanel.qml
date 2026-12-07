@@ -44,10 +44,10 @@ ColumnLayout {
             required property var modelData
             objectName: "agent-session"
             glyph: view.glyph(modelData.state)
-            label: view.agent ? view.agent.aiName(modelData, Niri.windows) : ""
+            label: view.agent ? view.agent.aiName(modelData) : ""
             detail: view.stateText(modelData.state)
             sel: modelData.state === "waiting"
-            dim: modelData.window === undefined
+            dim: modelData.window === undefined && modelData.term === undefined && modelData.herdr === undefined
             onClicked: view.go(FiliTheme.tool("fili-ai-session") + " focus " + modelData.id)
         }
     }

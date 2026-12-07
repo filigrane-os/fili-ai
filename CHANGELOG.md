@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Agent panel of the bar: one entry per running agent (`/clear` and `/resume` no longer leave ghosts), named by the title of its session.
+- A click on a session brings up its Aéroport tab or herdr pane (Aéroport 3.14.0), not only a window.
+- Plan usage in the tooltip no longer disappears or goes back: what each session reports is merged, a stale or partial report replaces nothing.
+
 ## 0.5.0
 
 - The answers of Lia are shown as markdown (lists, bold, code, tables, links) in the bubbles and while they are written.

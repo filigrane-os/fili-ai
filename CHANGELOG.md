@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- The bar shows the 5-hour and weekly plan limits next to the icon, as two small lines, instead of the number of sessions (yellow from 90 %). Needs the matching fili-shell; an older one shows the icon alone.
+
 ## 0.5.2
 
 - The bar module calls fili-ai by name: "Choose the agent…" and the right-click menu did nothing on an installed system, where fili-ai is a package in /usr/bin

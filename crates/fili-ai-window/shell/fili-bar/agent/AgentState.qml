@@ -42,7 +42,7 @@ Item {
         if (attention === "done")
             return { text: icon + " DONE", class: "done", tooltip: card };
         if (busy && (base.class === "off" || base.class === "idle"))
-            return { text: base.text, class: "working", tooltip: card };
+            return Object.assign({}, base, { class: "working", tooltip: card });
         return Object.assign({}, base, { tooltip: card });
     }
     // Go to what is asking: the chat when it waits for an answer, else the terminal session that waits (or the next one)
@@ -91,6 +91,16 @@ Item {
         const mark = l.resets_at ? 1 - (l.resets_at - now) / span : -1;
         return [label, Math.round(l.used_percentage) + " %" + reset, { value: l.used_percentage / 100, mark: mark }];
     }
+    // The two plan limits next to the icon: [name of the window, usage, almost used up] (BarScript draws them as two
+    // small lines). A window over since the last reading counts as unused
+    function aiStack(lim, now) {
+        return [[FiliI18n.tr("5h"), lim?.five_hour], [FiliI18n.tr("7d"), lim?.seven_day]]
+            .filter(w => w[1] && w[1].used_percentage !== undefined)
+            .map(w => {
+                const used = w[1].resets_at && w[1].resets_at <= now ? 0 : Math.round(w[1].used_percentage);
+                return [w[0], used + "%", used >= 90];
+            });
+    }
     // now: instant (s), the current time by default (fixed by the tests)
     function aiFor(data, focused, windows, now) {
         const icon = String.fromCodePoint(0xf06a9);
@@ -132,9 +142,8 @@ Item {
             return { text: icon + " ASK", class: "waiting", tooltip: card };
         if (calls.length)
             return { text: icon + " DONE", class: "done", tooltip: card };
-        const working = sessions.filter(s => s.state === "working").length;
-        if (sessions.length)
-            return { text: icon + (sessions.length > 1 ? " " + sessions.length : ""), class: working ? "working" : "idle", tooltip: card };
-        return { text: icon, class: "off", tooltip: card };
+        const stack = aiStack(lim, now);
+        const working = sessions.some(s => s.state === "working");
+        return { text: icon, stack: stack, class: !sessions.length ? "off" : working ? "working" : "idle", tooltip: card };
     }
 }

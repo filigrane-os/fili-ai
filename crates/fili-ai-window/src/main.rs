@@ -100,6 +100,16 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_module_calls_fili_ai_by_name() {
+        // fili-ai is a package (/usr/bin): ~/.local/bin/fili-ai (FiliTheme.bin) only exists on a development machine, so
+        // "Choose the agent" of the panel did nothing on an installed system
+        for f in ["AgentModule.qml", "AgentPanel.qml"] {
+            let qml = fs::read_to_string(format!("{}/shell/fili-bar/agent/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            assert!(!qml.contains("FiliTheme.bin + \"/fili-ai"), "{f} calls fili-ai through FiliTheme.bin");
+        }
+    }
+
+    #[test]
     fn a_command_is_one_line_without_flags() {
         let v = |a: &[&str]| command_of(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(v(&[]), "show");

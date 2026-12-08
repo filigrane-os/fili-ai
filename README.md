@@ -3,6 +3,32 @@
 Lia, the optional AI assistant of [Filigrane](https://github.com/filigrane-os/filigrane). Filigrane works without it: the
 assistant is one client of the file and command contracts of `docs/api.md` of the distribution.
 
+## Features
+
+**The drawer** (Mod+Y)
+- A drawer on the right edge, docked or floating, three widths and resizable by hand.
+- A rail of sessions, each with the icon of the application it is about; sessions and their history are kept.
+- New session, new session for the focused application, rename, All Sessions, archive, unlink from its application, stop.
+- Answers rendered as Markdown, in bubbles or as one text (Ctrl+1 / Ctrl+2); text is selectable, Ctrl+drag selects a block,
+  several entries can be picked (Shift for a range) and copied.
+- Enter adds a line, Shift+Enter or Ctrl+Enter sends.
+- Files attached by dropping or pasting them.
+- Forms when the agent asks a question (`ask_user`, Claude Code only).
+- Permission requests with Allow and Deny, also announced by a notification; a notification when a turn is finished.
+
+**Ask from anywhere**
+- Mod+Y notes the focused application and its selection; the note shows as a chip that you can remove.
+- Mod+Ctrl+Y or "Ask Lia…": a small floating field. Enter sends and opens the drawer, Shift+Enter sends without opening it.
+- Each application brings a hidden brief (`shell/lia/<app_id>.md`): its `ctl` commands and what not to do. Lia drives the
+  applications by these named commands, not by screenshots or simulated keystrokes, which takes far fewer tokens.
+- Your own additions go in `~/.config/filigrane/lia/<app_id>.md`.
+
+**Agents and the bar**
+- Claude Code, Codex or opencode: `fili-ai use`, `install`, `update`, `status`. `FILI_AGENT_MODEL` picks a model.
+- The `agent` module of the fili-bar: one entry per running agent, named after its work; a click brings its Aéroport tab or
+  herdr pane to the front; plan usage in the tooltip; choice of the agent.
+- Incident handler: a crash or an error of an application can be handed to Lia.
+
 | Program | Role |
 |---|---|
 | `fili-ai` | the one command (launcher): `toggle`, `show`, `hide`, `here [TEXT]`, `ask TEXT`, `act NAME`, `sessions`, `send`, `use`, `install`, `update`, `status` |

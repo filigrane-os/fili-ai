@@ -1,5 +1,7 @@
 # fili-ai
 
+<p align="center"><img src="docs/screenshot.png" alt="Lia, the assistant drawer, after renaming a folder of photos" width="820"></p>
+
 Lia, the optional AI assistant of [Filigrane](https://github.com/filigrane-os/filigrane). Filigrane works without it: the
 assistant is one client of the file and command contracts of `docs/api.md` of the distribution.
 

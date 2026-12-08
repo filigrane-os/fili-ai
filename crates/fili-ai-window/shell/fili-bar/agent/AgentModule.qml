@@ -23,6 +23,6 @@ BarScript {
     blinkClass: "waiting"
     hover.onLeftClicked: hover.meta ? agent?.aiAsk() : togglePanel()
     hover.onMiddleClicked: agent?.aiAsk()
-    hover.onRightClicked: contextMenu([{ glyph: "\uf08e", text: FiliI18n.tr("Open the AI agent"), cmd: FiliTheme.bin + "/fili-ai", app: true },
-                                       { glyph: "\uf0ec", text: FiliI18n.tr("Choose the agent…"), cmd: FiliTheme.bin + "/fili-ai pick" }])
+    hover.onRightClicked: contextMenu([{ glyph: "\uf08e", text: FiliI18n.tr("Open the AI agent"), cmd: FiliTheme.tool("fili-ai"), app: true },
+                                       { glyph: "\uf0ec", text: FiliI18n.tr("Choose the agent…"), cmd: FiliTheme.tool("fili-ai") + " pick" }])
 }

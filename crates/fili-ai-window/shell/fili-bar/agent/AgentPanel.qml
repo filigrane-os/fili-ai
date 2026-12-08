@@ -94,6 +94,6 @@ ColumnLayout {
         objectName: "agent-pick"
         glyph: "\uf013"
         label: FiliI18n.tr("Choose the agent")
-        onClicked: view.go("setsid -f " + FiliTheme.bin + "/fili-ai pick")
+        onClicked: view.go("setsid -f " + FiliTheme.tool("fili-ai") + " pick")
     }
 }

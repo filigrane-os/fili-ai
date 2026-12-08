@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- The bar module calls fili-ai by name: "Choose the agent…" and the right-click menu did nothing on an installed system, where fili-ai is a package in /usr/bin
+
 ## 0.5.1
 
 - Agent panel of the bar: one entry per running agent (`/clear` and `/resume` no longer leave ghosts), named by the title of its session.

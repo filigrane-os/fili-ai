@@ -260,6 +260,21 @@ struct Notice {
     body: String,
 }
 
+// Summary of the "needs you" notification: it carries the project so that the right bubble is closed afterwards
+fn waiting_summary(cwd: &str) -> String {
+    format!("{} · {}", tr("Claude Code needs you"), project(cwd))
+}
+
+// Closes the bubble (fili-shell notification dismiss) once the request is settled: granted, refused, answered in the terminal
+fn dismiss_waiting(cwd: &str) {
+    let _ = Command::new("fili-shell")
+        .args(["notification", "dismiss", &waiting_summary(cwd)])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 fn project(cwd: &str) -> String {
     Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "~".into())
 }
@@ -307,7 +322,7 @@ fn apply_hook(st: &mut Store, input: &Json, place: &Place, t: i64, focused: impl
                 return Some(Notice {
                     id,
                     urgency: "critical",
-                    summary: tr("Claude Code needs you").into(),
+                    summary: waiting_summary(&cwd),
                     body: format!("{body} ({})", project(&cwd)),
                 });
             }
@@ -562,8 +577,13 @@ fn main() {
             }
             let input = stdin_json();
             let mut st = Store::open();
+            let was_waiting = input.get("session_id").str().and_then(|id| st.find(id)).is_some_and(|s| s.get("state").str() == Some("waiting"));
             let notice = apply_hook(&mut st, &input, &Place::here(), now(), focused_window);
             st.save();
+            let event = input.get("hook_event_name").str().unwrap_or("");
+            if was_waiting && matches!(event, "PostToolUse" | "UserPromptSubmit" | "Stop" | "SessionEnd") {
+                dismiss_waiting(input.get("cwd").str().unwrap_or(""));
+            }
             drop(st);
             if let Some(n) = notice {
                 notify(n);

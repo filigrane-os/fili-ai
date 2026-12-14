@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- The "Claude Code needs you" notification closes once the request is settled (allowed, refused, answered in the terminal, or the turn ended); it names the project, so that the right bubble is closed when several sessions wait.
+
 ## 0.6.0
 
 - The bar shows the 5-hour and weekly plan limits next to the icon, as two small lines, instead of the number of sessions (yellow from 90 %). Needs the matching fili-shell; an older one shows the icon alone.

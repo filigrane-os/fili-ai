@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+- Bar: DONE fades after 2 minutes (the one of the chat too) and a stale ASK after 10 minutes, instead of staying until looked at.
+- Bar: the two plan limits (5h, 7d) stay next to the icon while ASK or DONE is shown, instead of being hidden by it.
+
 ## 0.6.1
 
 - The "Claude Code needs you" notification closes once the request is settled (allowed, refused, answered in the terminal, or the turn ended); it names the project, so that the right bubble is closed when several sessions wait.

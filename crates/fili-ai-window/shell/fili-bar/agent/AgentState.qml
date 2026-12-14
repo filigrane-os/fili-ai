@@ -26,8 +26,28 @@ Item {
         if (watching)
             aiSeen();
     }
+    // How long DONE (a finished turn nobody looked at) and ASK (a request that no event settled) stay on the bar
+    readonly property int doneSeconds: 120
+    readonly property int askSeconds: 600
     // The assistant's interface (AiState) joins the terminal sessions: permission asked = ASK, unread answer = DONE
-    readonly property var ai: aiChat(aiFor(aiData, Niri.focusedId, Niri.windows), AiState.attention, AiState.busy)
+    // Time (s) read by the expiry of ASK and DONE; advances every 15 s so that they fade without a new event
+    property real clock: Date.now() / 1000
+    Timer {
+        interval: 15000
+        running: true
+        repeat: true
+        onTriggered: agent.clock = Date.now() / 1000
+    }
+    // When the assistant's interface started to show an unread answer (DONE of the chat fades like the others)
+    property real chatDoneSince: 0
+    Connections {
+        target: AiState
+        function onAttentionChanged() {
+            agent.chatDoneSince = Date.now() / 1000;
+        }
+    }
+    readonly property string chatAttention: AiState.attention === "done" && chatDoneSince > 0 && clock - chatDoneSince > doneSeconds ? "" : AiState.attention
+    readonly property var ai: aiChat(aiFor(aiData, Niri.focusedId, Niri.windows, clock), chatAttention, AiState.busy)
     function aiChat(base, attention, busy) {
         const icon = String.fromCodePoint(0xf06a9);
         const rows = base.tooltip.rows.filter(r => r[0] !== FiliI18n.tr("Sessions") || r[1] !== FiliI18n.tr("none"));
@@ -36,11 +56,11 @@ Item {
             rows.unshift([FiliI18n.tr("Chat"), chat]);
         const card = Object.assign({}, base.tooltip, { rows: rows });
         if (attention === "waiting")
-            return { text: icon + " ASK", class: "waiting", tooltip: card };
+            return { text: icon + " ASK", stack: base.stack, class: "waiting", tooltip: card };
         if (base.class === "waiting")
             return Object.assign({}, base, { tooltip: card });
         if (attention === "done")
-            return { text: icon + " DONE", class: "done", tooltip: card };
+            return { text: icon + " DONE", stack: base.stack, class: "done", tooltip: card };
         if (busy && (base.class === "off" || base.class === "idle"))
             return Object.assign({}, base, { class: "working", tooltip: card });
         return Object.assign({}, base, { tooltip: card });
@@ -105,8 +125,10 @@ Item {
     function aiFor(data, focused, windows, now) {
         const icon = String.fromCodePoint(0xf06a9);
         const sessions = data?.sessions ?? [];
-        // A session being looked at no longer calls for attention
-        const calls = sessions.filter(s => s.attention && !aiWatched(s, focused, windows));
+        now = now ?? Date.now() / 1000;
+        // A session being looked at no longer calls for attention, nor one whose call is old (DONE and ASK fade)
+        const calls = sessions.filter(s => s.attention && !aiWatched(s, focused, windows)
+            && !(s.updated && now - s.updated > (s.state === "waiting" ? askSeconds : doneSeconds)));
         const rows = sessions.slice(0, 6).map(s => {
             const state = { working: FiliI18n.tr("working"), waiting: FiliI18n.tr("waiting for you"), done: FiliI18n.tr("finished") }[s.state] ?? FiliI18n.tr("ready");
             const parts = [state];
@@ -124,7 +146,6 @@ Item {
         if (sessions.length === 0)
             rows.push([FiliI18n.tr("Sessions"), FiliI18n.tr("none")]);
         const lim = data?.limits;
-        now = now ?? Date.now() / 1000;
         const five = aiLimit(FiliI18n.tr("5-hour limit"), lim?.five_hour, 5 * 3600, "HH:mm", now);
         const week = aiLimit(FiliI18n.tr("Weekly limit"), lim?.seven_day, 7 * 86400, "ddd HH:mm", now);
         if (five)
@@ -138,11 +159,12 @@ Item {
             rows: rows,
             hint: FiliI18n.tr("click: agent panel · Super+click or middle click: go to what is asking · right click: menu")
         };
-        if (calls.some(s => s.state === "waiting"))
-            return { text: icon + " ASK", class: "waiting", tooltip: card };
-        if (calls.length)
-            return { text: icon + " DONE", class: "done", tooltip: card };
+        // The plan usage stays next to ASK and DONE
         const stack = aiStack(lim, now);
+        if (calls.some(s => s.state === "waiting"))
+            return { text: icon + " ASK", stack: stack, class: "waiting", tooltip: card };
+        if (calls.length)
+            return { text: icon + " DONE", stack: stack, class: "done", tooltip: card };
         const working = sessions.some(s => s.state === "working");
         return { text: icon, stack: stack, class: !sessions.length ? "off" : working ? "working" : "idle", tooltip: card };
     }

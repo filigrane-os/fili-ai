@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Bar: the plan limits stay visible on a crowded bar (the module no longer compacts to its icon).
+
 ## 0.6.2
 
 - Bar: DONE fades after 2 minutes (the one of the chat too) and a stale ASK after 10 minutes, instead of staying until looked at.

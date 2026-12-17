@@ -84,18 +84,37 @@ latest_tag() {
     echo "${url##*/}"
 }
 
+# Codex resolves the host by its unqualified name next to the real CLI binary.
+install_codex_host() (
+    local dir="$1" tag="$2" target="$3" archive tmp
+    [ -x "$dir/codex-code-mode-host" ] && return
+    archive="codex-code-mode-host-$target"
+    tmp="$(mktemp -d "$dir/.host.XXXXXX")" || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+    say 'Downloading %s %s' codex-code-mode-host "$tag"
+    if ! curl -fSL --progress-bar "https://github.com/openai/codex/releases/download/$tag/$archive.tar.gz" | tar -xz -C "$tmp"; then
+        die 'Download of %s failed' codex-code-mode-host
+    fi
+    [ -x "$tmp/$archive" ] || die '%s missing from the %s archive' "$archive" codex-code-mode-host
+    mv -T "$tmp/$archive" "$dir/codex-code-mode-host"
+)
+
 # install_release NAME VERSION URL BINARY_PATH [tar options]: archive extracted in ~/.local/opt/NAME-VERSION
 install_release() {
     local name="$1" tag="$2" url="$3" member="$4" dir
     shift 4
     dir="$OPT/$name-$tag"
     if [ -x "$dir/$member" ]; then
+        if [ "$name" = codex ]; then install_codex_host "$dir" "$tag" "${member#codex-}"; fi
         say '%s %s already installed' "$name" "$tag"
     else
         say 'Downloading %s %s' "$name" "$tag"
         rm -rf "$dir.tmp"; mkdir -p "$dir.tmp"
         curl -fSL --progress-bar "$url" | tar -x -C "$dir.tmp" "$@" || { rm -rf "$dir.tmp"; die 'Download of %s failed' "$name"; }
         [ -x "$dir.tmp/$member" ] || { rm -rf "$dir.tmp"; die '%s missing from the %s archive' "$member" "$name"; }
+        if [ "$name" = codex ]; then
+            install_codex_host "$dir.tmp" "$tag" "${member#codex-}" || { rm -rf "$dir.tmp"; exit 1; }
+        fi
         mv "$dir.tmp" "$dir"
         find "$OPT" -maxdepth 1 -name "$name-*" ! -name "$name-$tag" -exec rm -rf {} +  # old versions
     fi

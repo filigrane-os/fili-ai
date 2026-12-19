@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Several agents side by side: `fili-ai AGENT [prompt]` starts any agent (downloaded the first time), whatever the default;
+  `fili-ai open [AGENT]` chooses it in the launcher and opens it in its own terminal; FILI_AI is only the default agent.
+- `fili-ai use` only sets the default and downloads nothing; the options stay with their agent (FILI_AI_ARGS_CLAUDE,
+  FILI_AI_ARGS_CODEX, FILI_AI_ARGS_OPENCODE): Codex no longer gets Claude Code's options and exits on them.
+- `fili-ai prompt [--agent AGENT] TEXT`: unattended (claude -p, codex exec, opencode run).
+- The drawer passes Claude Code only its own options (FILI_AI_ARGS_CLAUDE), never those of another default agent.
+- Bar: "Open an agent…" in the right-click menu; "Choose the default agent…".
+- tests/cli.sh checks the launcher with fake agents (make test).
+
 ## 0.6.3
 
 - Bar: the plan limits stay visible on a crowded bar (the module no longer compacts to its icon).

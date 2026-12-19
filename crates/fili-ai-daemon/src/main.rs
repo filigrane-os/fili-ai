@@ -95,8 +95,8 @@ fn conf() -> Conf {
     if dir.is_empty() {
         dir = format!("{}/Projects/filigrane", home());
     }
-    // Like fili-ai: FILI_AI_ARGS replaces the default permission options
-    let args: Vec<String> = get("FILI_AI_ARGS")
+    // Like fili-ai: the options of Claude Code replace its default permission options
+    let args: Vec<String> = claude_args(&kv)
         .split_whitespace()
         .map(|a| if let Some(r) = a.strip_prefix('~') { format!("{}{r}", home()) } else { a.to_string() })
         .collect();
@@ -107,6 +107,18 @@ fn conf() -> Conf {
         Some(m) => m.to_string(),
     };
     Conf { model: get("FILI_AI_MODEL"), agent_model, args, dir }
+}
+
+// Options of Claude Code (the drawer's agent): FILI_AI_ARGS_CLAUDE when ai.env has it, else FILI_AI_ARGS only while
+// Claude Code is the default agent (FILI_AI_ARGS holds the options of the default agent: those of Codex make Claude exit)
+fn claude_args(kv: &HashMap<String, String>) -> String {
+    if let Some(a) = kv.get("FILI_AI_ARGS_CLAUDE") {
+        return a.clone();
+    }
+    match kv.get("FILI_AI").map(String::as_str) {
+        None | Some("") | Some("claude") => kv.get("FILI_AI_ARGS").cloned().unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 // Value of a shell file: 'abc', "abc" or abc\ def
@@ -1326,6 +1338,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_args_never_takes_the_options_of_another_agent() {
+        let kv = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        assert_eq!(claude_args(&kv(&[("FILI_AI", "claude"), ("FILI_AI_ARGS", "--dangerously-skip-permissions")])), "--dangerously-skip-permissions");
+        assert_eq!(claude_args(&kv(&[("FILI_AI", "codex"), ("FILI_AI_ARGS", "--dangerously-bypass-approvals-and-sandbox")])), "");
+        assert_eq!(claude_args(&kv(&[("FILI_AI", "codex"), ("FILI_AI_ARGS", "-s read-only"), ("FILI_AI_ARGS_CLAUDE", "--add-dir ~")])), "--add-dir ~");
+        assert_eq!(claude_args(&kv(&[("FILI_AI", "claude"), ("FILI_AI_ARGS", "x"), ("FILI_AI_ARGS_CLAUDE", "")])), "");
+    }
 
     #[test]
     fn clean_form_keeps_what_the_window_can_draw() {

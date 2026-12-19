@@ -34,7 +34,11 @@ _t_lookup() {
     'default') _t_fmt='défaut' ;;
     'Working directory: %s') _t_fmt='Dossier de travail: %s' ;;
     'Filigrane repository: %s') _t_fmt='Dépôt Filigrane: %s' ;;
-    'Options: %s') _t_fmt='Options: %s' ;;
+    'Options of %s: %s') _t_fmt='Options de %s: %s' ;;
+    'Default agent: %s (%s)') _t_fmt='Agent par défaut: %s (%s)' ;;
+    'Open an agent') _t_fmt='Ouvrir un agent' ;;
+    'downloaded at first start') _t_fmt='téléchargé au premier lancement' ;;
+    'usage: fili-ai prompt [--agent AGENT] TEXT') _t_fmt='usage: fili-ai prompt [--agent AGENT] TEXTE' ;;
     'Installed:') _t_fmt='Installés:' ;;
     'usage: fili-ai install <agent>') _t_fmt='usage: fili-ai install <agent>' ;;
     esac

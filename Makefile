@@ -28,6 +28,8 @@ build:
 
 test:
 	$(CARGO) test --release --locked
+	# The launcher (bin/fili-ai), with fake agents
+	tests/cli.sh
 
 check: build test
 	# The logic of the conversation (qml/TestMain.qml), without a screen

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - Several agents side by side: `fili-ai AGENT [prompt]` starts any agent (downloaded the first time), whatever the default;
   `fili-ai open [AGENT]` chooses it in the launcher and opens it in its own terminal; FILI_AI is only the default agent.

@@ -24,6 +24,7 @@ use json::Json;
 
 use std::{
     env,
+    fmt::Write as _,
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::unix::net::UnixStream,
@@ -33,7 +34,7 @@ use std::{
 };
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 // ───── niri (IPC socket: one JSON request per line, one {"Ok": ...} reply) ─────
@@ -101,7 +102,7 @@ fn parent(pid: i64) -> Option<i64> {
 
 // PID of the agent: first ancestor named claude (hooks and status line are its children)
 fn agent_pid() -> Option<i64> {
-    let mut p = std::os::unix::process::parent_id() as i64;
+    let mut p = i64::from(std::os::unix::process::parent_id());
     while p > 1 {
         if fs::read_to_string(format!("/proc/{p}/comm")).ok()?.trim() == "claude" {
             return Some(p);
@@ -276,7 +277,7 @@ fn dismiss_waiting(cwd: &str) {
 }
 
 fn project(cwd: &str) -> String {
-    Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "~".into())
+    Path::new(cwd).file_name().map_or_else(|| "~".into(), |n| n.to_string_lossy().into_owned())
 }
 
 // Applies a hook event to the state; focused: window that has the focus (requested only when needed)
@@ -347,8 +348,8 @@ fn apply_hook(st: &mut Store, input: &Json, place: &Place, t: i64, focused: impl
 }
 
 // Notification; its click gives the focus to the window of the session (notify-send waits for the answer, detached)
-fn notify(n: Notice) {
-    let exe = env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "fili-ai-session".into());
+fn notify(n: &Notice) {
+    let exe = env::current_exe().map_or_else(|_| "fili-ai-session".into(), |p| p.to_string_lossy().into_owned());
     let _ = Command::new("setsid")
         .args(["-f", "sh", "-c"])
         .arg(r#"r="$(notify-send -a fili-ai -u "$2" -A default="$5" "$3" "$4")" && [ "$r" = default ] && exec "$0" focus "$1""#)
@@ -393,6 +394,7 @@ fn apply_status(st: &mut Store, input: &Json, place: &Place, t: i64) {
 // one of the two windows: merged window by window, an older reading never replaces a newer one (the usage only grows
 // until the window resets)
 fn apply_limits(st: &mut Store, rl: &Json, t: i64) {
+    // A copy: `st` is borrowed again below, the limits go back with set()
     let mut limits = st.state.get("limits").clone();
     if limits.is_null() {
         limits = Json::obj();
@@ -408,8 +410,7 @@ fn apply_limits(st: &mut Store, rl: &Json, t: i64) {
         }
         read = true;
         if old != new {
-            let new = new.clone();
-            limits.set(key, &new);
+            limits.set(key, new);
             changed = true;
         }
     }
@@ -442,6 +443,8 @@ fn branch(dir: &str) -> Option<String> {
     }
 }
 
+// Token counts, far below 2^52: rounding to thousands loses nothing that shows
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn kilo(n: i64) -> String {
     if n >= 1000 { format!("{}k", (n as f64 / 1000.0).round() as i64) } else { n.to_string() }
 }
@@ -452,7 +455,7 @@ fn status_line(input: &Json) -> String {
     let effort = input.path(&["effort", "level"]).str().unwrap_or("");
     let dir = input.path(&["workspace", "current_dir"]).str().or(input.get("cwd").str()).unwrap_or(".");
     let size = input.path(&["context_window", "context_window_size"]).int().unwrap_or(200_000);
-    let pct = input.path(&["context_window", "used_percentage"]).num().unwrap_or(0.0).max(0.0) as i64;
+    let pct = input.path(&["context_window", "used_percentage"]).int().unwrap_or(0).max(0);
     let used = size * pct / 100;
     let color = if pct >= 80 {
         31
@@ -461,7 +464,7 @@ fn status_line(input: &Json) -> String {
     } else {
         32
     };
-    let filled = (pct / 10).min(10) as usize;
+    let filled = usize::try_from((pct / 10).min(10)).unwrap_or(0);
     let bar = "█".repeat(filled) + &"░".repeat(10 - filled);
     let home = env::var("HOME").unwrap_or_default();
     let shown = match dir.strip_prefix(&home) {
@@ -471,13 +474,13 @@ fn status_line(input: &Json) -> String {
     let sep = " \x1b[90m│\x1b[0m ";
     let mut out = format!("\x1b[36m{model}\x1b[0m");
     if !effort.is_empty() {
-        out += &format!(" \x1b[33m{effort}\x1b[0m");
+        let _ = write!(out, " \x1b[33m{effort}\x1b[0m");
     }
-    out += &format!("{sep}\x1b[34m{shown}\x1b[0m");
+    let _ = write!(out, "{sep}\x1b[34m{shown}\x1b[0m");
     if let Some(b) = branch(dir) {
-        out += &format!("{sep}\x1b[35m {b}\x1b[0m");
+        let _ = write!(out, "{sep}\x1b[35m {b}\x1b[0m");
     }
-    out += &format!("{sep}\x1b[{color}m{bar} {pct}%\x1b[0m \x1b[90m({}/{})\x1b[0m", kilo(used), kilo(size));
+    let _ = write!(out, "{sep}\x1b[{color}m{bar} {pct}%\x1b[0m \x1b[90m({}/{})\x1b[0m", kilo(used), kilo(size));
     out
 }
 
@@ -586,7 +589,7 @@ fn main() {
             }
             drop(st);
             if let Some(n) = notice {
-                notify(n);
+                notify(&n);
             }
         }
         Some("statusline") => {
@@ -742,7 +745,7 @@ mod tests {
         let mut st = store(r#"{"sessions":[]}"#);
         let limits = |s: &str| Json::parse(s).unwrap();
         apply_limits(&mut st, &limits(r#"{"five_hour":{"used_percentage":30,"resets_at":50},"seven_day":{"used_percentage":40,"resets_at":90}}"#), 1000);
-        apply_limits(&mut st, &limits(r#"{}"#), 2000);
+        apply_limits(&mut st, &limits(r"{}"), 2000);
         apply_limits(&mut st, &limits(r#"{"five_hour":{"used_percentage":10,"resets_at":50}}"#), 2000);
         apply_limits(&mut st, &limits(r#"{"five_hour":{"used_percentage":99,"resets_at":20}}"#), 2000);
         assert_eq!(st.state.path(&["limits", "five_hour", "used_percentage"]).num(), Some(30.0));

@@ -28,21 +28,18 @@ pub fn run(args: &[String]) -> i32 {
                 return 1;
             }
             let line = std::iter::once(*name).chain(more.iter().copied()).collect::<Vec<_>>().join(" ");
-            match std::os::unix::net::UnixStream::connect(crate::ui_socket()) {
-                Ok(mut s) => {
-                    let _ = writeln!(s, "{}", line.split_whitespace().collect::<Vec<_>>().join(" "));
-                    0
-                }
-                Err(_) => {
-                    // No window: this starts one with the command
-                    let _ = std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "fili-ai-window".into()))
-                        .args(line.split_whitespace())
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .spawn();
-                    0
-                }
+            if let Ok(mut s) = std::os::unix::net::UnixStream::connect(crate::ui_socket()) {
+                let _ = writeln!(s, "{}", line.split_whitespace().collect::<Vec<_>>().join(" "));
+                0
+            } else {
+                // No window: this starts one with the command
+                let _ = std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| "fili-ai-window".into()))
+                    .args(line.split_whitespace())
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                0
             }
         }
         ["state"] => {

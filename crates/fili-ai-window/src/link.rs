@@ -139,6 +139,8 @@ pub fn socket() -> String {
     format!("{}/fili-ai/sock", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
 }
 
+// QML invokables: cxx-qt exposes them as methods of the object, used or not
+#[expect(clippy::unused_self)]
 impl qobject::Link {
     fn open(mut self: Pin<&mut Self>) -> bool {
         if self.rust().writer.is_some() {
@@ -257,7 +259,7 @@ impl qobject::Link {
     }
 
     fn logs(&self, since: i32) -> QString {
-        let (seq, entries) = crate::logs::since(since.max(0) as u64);
+        let (seq, entries) = crate::logs::since(u64::from(since.max(0).unsigned_abs()));
         QString::from(&serde_json::json!({ "seq": seq, "entries": entries }).to_string())
     }
 

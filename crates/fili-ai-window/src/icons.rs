@@ -29,7 +29,7 @@ fn candidates(theme: &PathBuf) -> Vec<PathBuf> {
             }
         }
     }
-    sizes.sort_by(|a, b| b.0.cmp(&a.0));
+    sizes.sort_by_key(|s| std::cmp::Reverse(s.0));
     sizes.into_iter().map(|s| s.1).collect()
 }
 

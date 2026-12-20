@@ -26,7 +26,7 @@ impl Json {
     }
     pub fn get(&self, k: &str) -> &Json {
         match self {
-            Json::Obj(m) => m.iter().find(|(x, _)| x == k).map(|(_, v)| v).unwrap_or(&NULL),
+            Json::Obj(m) => m.iter().find(|(x, _)| x == k).map_or(&NULL, |(_, v)| v),
             _ => &NULL,
         }
     }
@@ -45,6 +45,8 @@ impl Json {
             _ => None,
         }
     }
+    // JSON numbers are f64: `as` truncates toward zero and saturates, the integer the message meant
+    #[allow(clippy::cast_possible_truncation)]
     pub fn int(&self) -> Option<i64> {
         self.num().map(|n| n as i64)
     }
@@ -89,6 +91,8 @@ impl From<bool> for Json {
     }
 }
 impl From<i64> for Json {
+    // JSON numbers are f64; the integers here (times, counts, ids) are far below 2^52
+    #[allow(clippy::cast_precision_loss)]
     fn from(n: i64) -> Json {
         Json::Num(n as f64)
     }
@@ -126,6 +130,8 @@ impl fmt::Display for Json {
             Json::Null => f.write_str("null"),
             Json::Bool(b) => write!(f, "{b}"),
             Json::Num(n) if !n.is_finite() => f.write_str("null"),
+            // A whole number below 1e15 is exact as i64
+            #[allow(clippy::cast_possible_truncation)]
             Json::Num(n) if n.fract() == 0.0 && n.abs() < 1e15 => write!(f, "{}", *n as i64),
             Json::Num(n) => write!(f, "{n}"),
             Json::Str(s) => escape(f, s),

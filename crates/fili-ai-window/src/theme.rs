@@ -25,7 +25,7 @@ pub fn read_light() -> bool {
 
 // Accent color (name), "default" by default
 pub fn read_accent() -> String {
-    std::fs::read_to_string(state_dir().join("accent")).map(|t| t.trim().to_string()).unwrap_or_else(|_| "default".into())
+    std::fs::read_to_string(state_dir().join("accent")).map_or_else(|_| "default".into(), |t| t.trim().to_string())
 }
 
 // What changes the look: modification times of the files read above, to notice an edit while the window is open

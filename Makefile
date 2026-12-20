@@ -32,6 +32,8 @@ test:
 	tests/cli.sh
 
 check: build test
+	# Rust rules: clippy pedantic and perf clean, warnings are errors
+	$(CARGO) clippy --release --locked --all-targets -- -D warnings
 	# The logic of the conversation (qml/TestMain.qml), without a screen
 	$(TARGET_DIR)/release/fili-ai-window --test
 	python3 -I scripts/check-i18n.py

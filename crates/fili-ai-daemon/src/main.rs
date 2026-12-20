@@ -54,7 +54,7 @@ const IDLE_KILL: i64 = 30 * 60; // an agent idle for this delay is stopped (the 
 const IDLE_EXIT: i64 = 120; // without a client or an agent for this delay, the daemon stops
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 fn home() -> String {
     env::var("HOME").unwrap_or_default()
@@ -116,7 +116,7 @@ fn claude_args(kv: &HashMap<String, String>) -> String {
         return a.clone();
     }
     match kv.get("FILI_AI").map(String::as_str) {
-        None | Some("") | Some("claude") => kv.get("FILI_AI_ARGS").cloned().unwrap_or_default(),
+        None | Some("" | "claude") => kv.get("FILI_AI_ARGS").cloned().unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -141,6 +141,8 @@ fn unquote(v: &str) -> String {
 }
 
 // ───── state ─────
+// Independent flags of a session, not a state machine
+#[allow(clippy::struct_excessive_bools)]
 struct Session {
     id: String,
     title: String,
@@ -181,7 +183,7 @@ struct Daemon {
 static D: Mutex<Option<Daemon>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut Daemon) -> R) -> R {
-    let mut g = D.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = D.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     f(g.get_or_insert_with(Daemon::default))
 }
 
@@ -305,10 +307,6 @@ fn msg(id: &str, role: &str, text: &str) -> Json {
     j.set("role", role);
     j.set("text", text);
     j
-}
-
-fn ask_json(id: &str, rid: &str, tool: &str, summary: &str, status: &str) -> Json {
-    ask_form_json(id, rid, tool, summary, status, &Json::Null, &Json::Null)
 }
 
 // An ask event; a form (ask_user) also carries its fields and, once answered, the values
@@ -446,13 +444,13 @@ fn note(d: &mut Daemon, id: &str, code: &str) {
 
 // ───── agent ─────
 fn uuid() -> String {
-    fs::read_to_string("/proc/sys/kernel/random/uuid").map(|s| s.trim().to_string()).unwrap_or_else(|_| format!("{:x}", now()))
+    fs::read_to_string("/proc/sys/kernel/random/uuid").map_or_else(|_| format!("{:x}", now()), |s| s.trim().to_string())
 }
 
 fn spawn_agent(d: &mut Daemon, id: &str) -> Result<(), String> {
     let c = conf();
-    let started = d.session(id).map(|s| s.started).unwrap_or(false);
-    let scoped = d.session(id).map(|s| s.scoped && !s.link.is_empty()).unwrap_or(false);
+    let started = d.session(id).is_some_and(|s| s.started);
+    let scoped = d.session(id).is_some_and(|s| s.scoped && !s.link.is_empty());
     d.next_epoch += 1;
     let epoch = d.next_epoch;
     let mut cmd = Command::new("claude");
@@ -468,7 +466,7 @@ fn spawn_agent(d: &mut Daemon, id: &str) -> Result<(), String> {
     cmd.args(if started { ["--resume", id] } else { ["--session-id", id] });
     cmd.arg("--add-dir").arg(&c.dir);
     // Permissions: the agent asks the drawer (fili-ai mcp) when it would have asked the user
-    let exe = env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "fili-ai".into());
+    let exe = env::current_exe().map_or_else(|_| "fili-ai".into(), |p| p.display().to_string());
     let mut srv = Json::obj();
     srv.set("command", exe);
     srv.set("args", Json::Arr(vec!["mcp".into(), id.into()]));
@@ -501,7 +499,7 @@ fn spawn_agent(d: &mut Daemon, id: &str) -> Result<(), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // stderr of the agent kept (<id>.err, overwritten at each start): the only trace of a "The agent stopped"
-        .stderr(fs::File::create(chat_dir().join(format!("{id}.err"))).map(Stdio::from).unwrap_or_else(|_| Stdio::null()));
+        .stderr(fs::File::create(chat_dir().join(format!("{id}.err"))).map_or_else(|_| Stdio::null(), Stdio::from));
     let mut child = cmd.spawn().map_err(|e| format!("claude: {e}"))?;
     let stdout = child.stdout.take().ok_or("stdout")?;
     let stdin = child.stdin.take().ok_or("stdin")?;
@@ -576,11 +574,11 @@ fn agent_event(d: &mut Daemon, id: &str, epoch: u64, line: &str) {
                 store(d, &msg(id, "error", r));
             }
             set_state(d, id, "idle");
-            if !ev.get("is_error").truthy() {
+            if ev.get("is_error").truthy() {
+                clear_queue(d, id);
+            } else {
                 start_naming(d, id);
                 send_queued(d, id);
-            } else {
-                clear_queue(d, id);
             }
         }
         _ => {}
@@ -762,7 +760,8 @@ fn name_session(id: &str) -> Option<(i64, Option<String>)> {
     let (name, title) = line.split_once('|')?;
     let pos = TOPICS.iter().position(|t| *t == name.trim().trim_matches('`').to_lowercase())?;
     let title: String = title.trim().trim_matches(|c| c == '"' || c == '«' || c == '»' || c == '.').chars().take(48).collect();
-    Some((0xF2000 + pos as i64, (!title.is_empty()).then_some(title)))
+    // `pos` indexes the short TOPICS list
+    Some((0xF2000 + i64::try_from(pos).unwrap_or(0), (!title.is_empty()).then_some(title)))
 }
 
 // Is the agent (Claude Code) installed? Otherwise the drawer offers to install it (fili-ai install claude)
@@ -796,7 +795,7 @@ fn package_file(rel: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Instruction of a scoped session ("Ask Lia" of an application): the link key is the app_id, then the window title
+/// Instruction of a scoped session ("Ask Lia" of an application): the link key is the `app_id`, then the window title
 fn scope_line(link: &str) -> String {
     let app = link.split('\n').next().unwrap_or("");
     format!(
@@ -807,7 +806,7 @@ fn scope_line(link: &str) -> String {
 }
 
 /// Folders where the packages of the applications ship what the shell reads (`rob/<app_id>.md`, `fili-bar/`, `appmenu/`):
-/// /usr/share/filigrane/shell, then ~/.local/share/filigrane/shell (applications built from source). FILI_SHELL_DIRS
+/// /usr/share/filigrane/shell, then ~/.local/share/filigrane/shell (applications built from source). `FILI_SHELL_DIRS`
 /// (colon separated) replaces both, like for `fili-bar link-system`.
 fn shipped_dirs() -> Vec<String> {
     if let Ok(v) = env::var("FILI_SHELL_DIRS") {
@@ -818,8 +817,8 @@ fn shipped_dirs() -> Vec<String> {
 }
 
 /// Hidden brief of a scoped session, sent with its first message: agents/rob/_default.md, then the brief of the application
-/// (what its own commands are, what it must never do): agents/rob/<app_id>.md of the repository, else the one the application
-/// ships (rob/<app_id>.md of the shipped folders, the last one wins), then ~/.config/filigrane/rob/<app_id>.md (personal
+/// (what its own commands are, what it must never do): agents/rob/<`app_id>.md` of the repository, else the one the application
+/// ships (rob/<`app_id>.md` of the shipped folders, the last one wins), then ~/.config/filigrane/rob/<`app_id>.md` (personal
 /// additions). The agent keeps it for the whole session (`--resume`).
 fn scope_brief(link: &str, dir: &str) -> String {
     scope_brief_in(link, dir, &shipped_dirs())
@@ -893,8 +892,7 @@ fn op_send(d: &mut Daemon, id: &str, text: &str, with_context: bool) {
     let ok = d
         .session(id)
         .and_then(|s| s.stdin.as_mut())
-        .map(|w| writeln!(w, "{line}").and_then(|_| w.flush()).is_ok())
-        .unwrap_or(false);
+        .is_some_and(|w| writeln!(w, "{line}").and_then(|()| w.flush()).is_ok());
     if !ok {
         store(d, &msg(id, "error", "The agent is not reachable"));
         if let Some(s) = d.session(id) {
@@ -919,7 +917,7 @@ fn op_history(d: &mut Daemon, client: u64, id: &str) {
     j.set("ev", "history");
     j.set("id", id);
     j.set("items", Json::Arr(items));
-    let state = d.session(id).map(|s| s.state).unwrap_or("idle");
+    let state = d.session(id).map_or("idle", |s| s.state);
     d.send_to(client, &j.to_string());
     let asks: Vec<String> = d
         .session(id)
@@ -935,6 +933,7 @@ fn op_history(d: &mut Daemon, client: u64, id: &str) {
     d.send_to(client, &st.to_string());
 }
 
+#[allow(clippy::too_many_lines)] // one match over the operations of the protocol
 fn handle(client: u64, line: &str) {
     let Some(req) = Json::parse(line) else { return };
     let id = req.get("id").str().unwrap_or("").to_string();
@@ -1081,7 +1080,7 @@ fn housekeeping() {
         thread::sleep(Duration::from_secs(15));
         let quit = with(|d| {
             let t = now();
-            for s in d.sessions.iter_mut() {
+            for s in &mut d.sessions {
                 if s.child.is_some() && s.state == "idle" && t - s.updated > IDLE_KILL {
                     kill_agent(s);
                 }
@@ -1121,7 +1120,8 @@ fn daemon() -> Result<(), String> {
     Ok(())
 }
 
-// ───── serveur MCP (outil de permission de l'agent) ─────
+// ───── MCP server (the permission tool of the agent) ─────
+#[allow(clippy::unnecessary_wraps)] // one of the subcommands of main, which all return a Result
 fn mcp(sid: &str) -> Result<(), String> {
     let out = std::sync::Arc::new(Mutex::new(std::io::stdout()));
     let reply = move |id: &Json, result: Json| {
@@ -1129,8 +1129,8 @@ fn mcp(sid: &str) -> Result<(), String> {
         j.set("jsonrpc", "2.0");
         j.set("id", id);
         j.set("result", result);
-        let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = writeln!(o, "{j}").and_then(|_| o.flush());
+        let mut o = out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = writeln!(o, "{j}").and_then(|()| o.flush());
     };
     for line in BufReader::new(std::io::stdin()).lines().map_while(Result::ok) {
         let Some(req) = Json::parse(&line) else { continue };
@@ -1169,6 +1169,7 @@ fn mcp(sid: &str) -> Result<(), String> {
             "tools/call" => {
                 // One request at a time per thread: the agent can ask several in parallel
                 let sid = sid.to_string();
+                // Owned by the thread below: the closure (an Arc inside) and the arguments outlive this request
                 let reply = reply.clone();
                 let args = req.path(&["params", "arguments"]).clone();
                 let form = req.path(&["params", "name"]).str() == Some("ask_user");
@@ -1289,15 +1290,15 @@ fn main() {
     let a: Vec<String> = env::args().skip(1).collect();
     let r = match a.first().map(String::as_str) {
         Some("daemon") => daemon(),
-        Some("toggle") => note_context().and_then(|_| shell_chat(&["toggle"])),
+        Some("toggle") => note_context().and_then(|()| shell_chat(&["toggle"])),
         Some("ask") if a.len() >= 2 => {
             // One line: the shell pipe takes one command per line
             let text = a[1..].join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
-            note_context().and_then(|_| shell_chat(&["ask", &text]))
+            note_context().and_then(|()| shell_chat(&["ask", &text]))
         }
         Some("here") => {
             let text = a[1..].join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
-            note_context().and_then(|_| if text.is_empty() { shell_chat(&["here"]) } else { shell_chat(&["here", &text]) })
+            note_context().and_then(|()| if text.is_empty() { shell_chat(&["here"]) } else { shell_chat(&["here", &text]) })
         }
         // Without noting the application: the bar's click, the notification (the shell channel `fili-shell ai show|hide`)
         Some("show") => shell_chat(&["show"]),

@@ -6,8 +6,14 @@ mod ctl;
 mod i18n;
 mod icons;
 mod logs;
+// The cxx-qt bridge: its generated glue is unsafe by nature (cxx-qt-build accepts no attribute on the bridge itself, hence
+// on the module); the hand-written code of the file has no unsafe block. The generated constructor returns a Box.
+#[allow(unsafe_code, clippy::unnecessary_box_returns)]
 mod link;
 mod theme;
+// The FFI calls without a safe wrapper (libc, a Qt symbol): the only unsafe code outside the cxx-qt bridge
+#[allow(unsafe_code)]
+mod sys;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 
@@ -21,11 +27,17 @@ pub fn command_of(args: &[String]) -> String {
     if words.is_empty() { "show".into() } else { words.join(" ").split_whitespace().collect::<Vec<_>>().join(" ") }
 }
 
+// A variable Qt reads at start-up. Only called while the process has a single thread (before logs::init and Qt).
+#[allow(unsafe_code)]
+fn set_env_before_threads(key: &str, value: &str) {
+    // SAFETY: no other thread exists yet, so nothing reads or writes the environment concurrently
+    unsafe { std::env::set_var(key, value) };
+}
+
 fn main() {
     // `--test`: the tests of the conversation logic (qml/TestMain.qml), without a screen
     if std::env::args().nth(1).is_some_and(|a| a == "--test") {
-        // SAFETY: single-threaded at this point, before Qt creates any thread
-        unsafe { std::env::set_var("QT_QPA_PLATFORM", "offscreen") };
+        set_env_before_threads("QT_QPA_PLATFORM", "offscreen");
         let mut app = QGuiApplication::new();
         let mut engine = QQmlApplicationEngine::new();
         if let Some(engine) = engine.as_mut() {
@@ -56,8 +68,7 @@ fn main() {
     // The drawer is a layer-shell surface (package layer-shell-qt), chosen before Qt starts. `--window`: a normal window
     // (tests, compositors without layer-shell)
     if !std::env::args().any(|a| a == "--window") && std::env::var_os("QT_WAYLAND_SHELL_INTEGRATION").is_none() {
-        // SAFETY: single-threaded at this point, before Qt creates any thread
-        unsafe { std::env::set_var("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell") };
+        set_env_before_threads("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
     }
     // The log of the window (Debug panel): ~/.local/state/filigrane/logs/fili-ai.log; panics and QML errors become incidents
     let incidents = !std::fs::read_to_string(theme::path()).unwrap_or_default().lines().any(|l| l.replace(' ', "") == "incidents=\"off\"");
@@ -111,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_command_is_one_line_without_flags() {
-        let v = |a: &[&str]| command_of(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let v = |a: &[&str]| command_of(&a.iter().map(std::string::ToString::to_string).collect::<Vec<_>>());
         assert_eq!(v(&[]), "show");
         assert_eq!(v(&["--window"]), "show");
         assert_eq!(v(&["here", "two  words\nand more"]), "here two words and more");

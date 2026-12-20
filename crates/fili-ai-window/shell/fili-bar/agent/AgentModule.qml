@@ -24,5 +24,6 @@ BarScript {
     hover.onLeftClicked: hover.meta ? agent?.aiAsk() : togglePanel()
     hover.onMiddleClicked: agent?.aiAsk()
     hover.onRightClicked: contextMenu([{ glyph: "\uf08e", text: FiliI18n.tr("Open the AI agent"), cmd: FiliTheme.tool("fili-ai"), app: true },
-                                       { glyph: "\uf0ec", text: FiliI18n.tr("Choose the agent…"), cmd: FiliTheme.tool("fili-ai") + " pick" }])
+                                       { glyph: "\uf120", text: FiliI18n.tr("Open an agent…"), cmd: FiliTheme.tool("fili-ai") + " open" },
+                                       { glyph: "\uf0ec", text: FiliI18n.tr("Choose the default agent…"), cmd: FiliTheme.tool("fili-ai") + " pick" }])
 }

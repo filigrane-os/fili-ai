@@ -26,7 +26,10 @@ assistant is one client of the file and command contracts of `docs/api.md` of th
 - Your own additions go in `~/.config/filigrane/lia/<app_id>.md`.
 
 **Agents and the bar**
-- Claude Code, Codex or opencode: `fili-ai use`, `install`, `update`, `status`. `FILI_AGENT_MODEL` picks a model.
+- Claude Code, Codex or opencode, side by side: `fili-ai claude`, `fili-ai codex`... start one (downloaded the first time),
+  `fili-ai open` chooses it in the launcher, `fili-ai prompt [--agent AGENT] TEXT` asks without a terminal. `fili-ai use`
+  only picks the default agent; each agent keeps its own options (`FILI_AI_ARGS_CLAUDE`, `FILI_AI_ARGS_CODEX`,
+  `FILI_AI_ARGS_OPENCODE`). Also `install`, `update`, `status`. `FILI_AGENT_MODEL` picks a model.
 - The `agent` module of the fili-bar: one entry per running agent, named after its work; a click brings its Aéroport tab or
   herdr pane to the front; plan usage in the tooltip; choice of the agent.
 - Incident handler: a crash or an error of an application can be handed to Lia.

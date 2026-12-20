@@ -1,13 +1,19 @@
 #!/bin/bash
-# Filigrane's AI agent: starts the chosen agent in its working directory, installs it, updates it.
+# Filigrane's AI agents: starts an agent in its working directory, installs it, updates it. Every agent can run at the
+# same time as the others (a Claude Code terminal beside a Codex one); FILI_AI is only the default one.
 #
-#   fili-ai [prompt]          start the agent, in ~/work by default
-#   fili-ai key               Mod+Y: notes the focused application (fili-context), then starts the agent in a terminal
-#   fili-ai use [agent]       choose the agent (a list if omitted) and install it if needed
-#   fili-ai pick              the same choice in the fili-launcher (menu > AI)
+#   fili-ai [prompt]          start the default agent, in ~/work by default
+#   fili-ai AGENT [prompt]    start that agent (claude, codex, ollama, opencode), downloaded the first time
+#   fili-ai -- prompt         a prompt that starts with the name of an agent
+#   fili-ai key [AGENT]       Mod+Shift+Y: notes the focused application (fili-context), then starts the agent (the
+#                             default one) in a terminal of its own
+#   fili-ai open [AGENT]      Mod+Ctrl+Shift+Y: the same, the agent chosen in the fili-launcher when omitted
+#   fili-ai prompt [--agent AGENT] TEXT   unattended: TEXT to the agent (the default one), the answer on the output
+#   fili-ai use [agent]       choose the default agent (a list if omitted); nothing is downloaded
+#   fili-ai pick              the same choice in the fili-launcher (menu > AI), then starts it
 #   fili-ai install <agent>   install or update one agent
 #   fili-ai update            update the installed agents
-#   fili-ai status            agent, model, working directory, repository, installed agents
+#   fili-ai status            default agent, model, working directory, repository, installed agents, options
 #
 # The assistant of the desktop (Lia, the drawer; Mod+Y, Mod+Ctrl+Y) is driven by the same command; the work is done by the
 # fili-ai-daemon program, which keeps the agent sessions:
@@ -23,8 +29,10 @@
 # Agents: claude (Claude Code, Anthropic), codex (Codex CLI, OpenAI), ollama (Codex CLI on local Ollama
 # models), opencode (Mistral, Gemini, OpenRouter, DeepSeek...), none.
 # Settings are in ~/.config/filigrane/ai.env, written by bootstrap.sh from config.env (FILI_AI, FILI_AI_MODEL,
-# FILI_AI_WORKDIR, FILI_AI_ARGS, FILIGRANE_DIR); `use` only changes FILI_AI there. FILI_AI_ARGS replaces the
-# agent's default options (permissions, sandbox). Binaries are in ~/.local/opt/<name>-<version>, linked in ~/.local/bin.
+# FILI_AI_WORKDIR, FILI_AI_ARGS*, FILIGRANE_DIR). The options of each agent (permissions, sandbox) replace its defaults:
+# FILI_AI_ARGS_CLAUDE, FILI_AI_ARGS_CODEX (also ollama), FILI_AI_ARGS_OPENCODE; FILI_AI_ARGS holds those of the default
+# agent (older settings: the only one). They are never passed to another agent: Codex exits on Claude Code's options.
+# Binaries are in ~/.local/opt/<name>-<version>, linked in ~/.local/bin.
 set -euo pipefail
 
 # The drawer's commands go straight to the daemon program, before anything else is read (Mod+Y must be quick)
@@ -74,6 +82,27 @@ describe() {
     esac
 }
 valid() { case " $AGENTS " in *" $1 "*) return 0 ;; esac; return 1; }
+# An agent that can be started (not none)
+startable() { [ "$1" != none ] && valid "$1"; }
+# Variable of the options of an agent
+args_var() { case "$1" in claude) echo FILI_AI_ARGS_CLAUDE ;; codex|ollama) echo FILI_AI_ARGS_CODEX ;; opencode) echo FILI_AI_ARGS_OPENCODE ;; esac; }
+# Options of an agent: its own variable when ai.env has it, else FILI_AI_ARGS for the default agent only
+args_of() {
+    local v
+    v="$(args_var "$1")"
+    if [ -n "$v" ] && [ -n "${!v+x}" ]; then printf '%s' "${!v}"
+    elif [ "$1" = "$FILI_AI" ]; then printf '%s' "$FILI_AI_ARGS"; fi
+}
+# conf_set VAR VALUE: one line VAR='VALUE' in ai.env, the other lines kept
+conf_set() {
+    local line
+    line="$1='${2//\'/\'\\\'\'}'"
+    mkdir -p "${CONF%/*}"
+    touch "$CONF"
+    V="$1" L="$line" awk 'index($0, ENVIRON["V"] "=") == 1 { if (!d) print ENVIRON["L"]; d = 1; next } { print } END { if (!d) print ENVIRON["L"] }' "$CONF" >"$CONF.tmp" \
+        && cat "$CONF.tmp" >"$CONF"
+    rm -f "$CONF.tmp"
+}
 # Command run for each agent (ollama goes through Codex)
 bin_of() { case "$1" in ollama) echo codex ;; *) echo "$1" ;; esac; }
 
@@ -152,9 +181,16 @@ install_agent() {
 }
 
 set_agent() {
-    mkdir -p "${CONF%/*}"
-    if [ -f "$CONF" ] && grep -q '^FILI_AI=' "$CONF"; then sed -i "s|^FILI_AI=.*|FILI_AI=$1|" "$CONF"
-    else echo "FILI_AI=$1" >> "$CONF"; fi
+    local ov nv
+    # The options stay with their agent: those of the old default are kept in its own variable (older ai.env), and
+    # FILI_AI_ARGS becomes those of the new one (the assistant and older tools read it)
+    ov="$(args_var "$FILI_AI")" nv="$(args_var "$1")"
+    if [ -n "$ov" ] && [ -n "$FILI_AI_ARGS" ] && [ -z "${!ov+x}" ]; then conf_set "$ov" "$FILI_AI_ARGS"; printf -v "$ov" '%s' "$FILI_AI_ARGS"; fi
+    if [ -n "$nv" ]; then
+        if [ -n "${!nv+x}" ]; then FILI_AI_ARGS="${!nv}"; else FILI_AI_ARGS=""; fi
+        conf_set FILI_AI_ARGS "$FILI_AI_ARGS"
+    fi
+    conf_set FILI_AI "$1"
     FILI_AI="$1"
     say 'Agent: %s (%s)' "$1" "$(describe "$1")"
     # A value in the personal layer wins at the next bootstrap.sh
@@ -195,9 +231,12 @@ ollama_up() { # start ollama for the length of the session (OLLAMA_PID: stop it 
     done
 }
 
+# launch AGENT [prompt]: AGENT empty = the default one (chosen in the terminal when there is none yet)
 launch() {
-    local agent="$FILI_AI" rc=0
+    local agent="$1" rc=0 args
     local -a cmd=() defaults=() extra=()
+    shift
+    if [ -z "$agent" ]; then agent="$FILI_AI"; fi
     if [ -z "$agent" ]; then agent="$(choose)"; set_agent "$agent"; fi
     [ "$agent" != none ] || die 'No AI agent chosen: fili-ai use <agent> (%s)' "$AGENTS"
     valid "$agent" || die 'Unknown agent: %s (%s)' "$agent" "$AGENTS"
@@ -223,7 +262,8 @@ launch() {
             export OPENCODE_CONFIG_CONTENT="{\"permission\":{\"external_directory\":{\"$FILIGRANE_DIR/**\":\"allow\"}}}"
             cmd=(opencode ${FILI_AI_MODEL:+--model "$FILI_AI_MODEL"}) ;;
     esac
-    [ -z "$FILI_AI_ARGS" ] || eval "extra=($FILI_AI_ARGS)"
+    args="$(args_of "$agent")"
+    [ -z "$args" ] || eval "extra=($args)"
     [ ${#extra[@]} -eq 0 ] || defaults=("${extra[@]}")
     cmd+=(${defaults[@]+"${defaults[@]}"})
     if [ $# -gt 0 ]; then
@@ -247,11 +287,14 @@ launch() {
 
 status() {
     local a v
-    say 'Agent: %s (%s)' "${FILI_AI:-$(t 'none')}" "$(describe "${FILI_AI:-none}")"
+    say 'Default agent: %s (%s)' "${FILI_AI:-$(t 'none')}" "$(describe "${FILI_AI:-none}")"
     say 'Model: %s' "${FILI_AI_MODEL:-$(t 'default')}"
     say 'Working directory: %s' "$FILI_AI_WORKDIR"
     say 'Filigrane repository: %s' "$FILIGRANE_DIR"
-    [ -z "$FILI_AI_ARGS" ] || say 'Options: %s' "$FILI_AI_ARGS"
+    for a in claude codex opencode; do
+        v="$(args_of "$a")"
+        [ -z "$v" ] || say 'Options of %s: %s' "$a" "$v"
+    done
     say 'Installed:'
     for a in claude codex opencode ollama; do
         command -v "$a" >/dev/null || continue
@@ -260,14 +303,81 @@ status() {
     done
 }
 
+# unattended AGENT TEXT...: fili-ai prompt; AGENT empty = the default one. The answer goes to the output, the messages of
+# an installation to the error output. Nobody is there to approve: each agent keeps its own permission options
+# (FILI_AI_ARGS_<AGENT>), else its safe defaults (Claude Code: edits only; Codex: sandbox, no approval asked).
+unattended() {
+    local agent="${1:-$FILI_AI}" args
+    local -a cmd=() defaults=() extra=() kept=()
+    shift
+    startable "$agent" || die 'No AI agent chosen: fili-ai use <agent> (%s)' "$AGENTS"
+    [ -n "$*" ] || die 'usage: fili-ai prompt [--agent AGENT] TEXT'
+    command -v "$(bin_of "$agent")" >/dev/null || install_agent "$agent" >&2
+    [ "$agent" != ollama ] || command -v ollama >/dev/null || install_ollama >&2
+    mkdir -p "$FILI_AI_WORKDIR"
+    cd "$FILI_AI_WORKDIR"
+    args="$(args_of "$agent")"
+    [ -z "$args" ] || eval "extra=($args)"
+    case "$agent" in
+        claude)
+            cmd=(claude -p --add-dir "$FILIGRANE_DIR" ${FILI_AI_MODEL:+--model "$FILI_AI_MODEL"})
+            defaults=(--permission-mode acceptEdits) ;;
+        codex|ollama)
+            cmd=(codex --no-daemon -c check_for_update_on_startup=false exec --skip-git-repo-check -C "$FILI_AI_WORKDIR"
+                 --add-dir "$FILIGRANE_DIR" ${FILI_AI_MODEL:+--model "$FILI_AI_MODEL"})
+            [ "$agent" = codex ] || cmd+=(--oss --local-provider ollama)
+            defaults=(--sandbox workspace-write)
+            # codex exec never asks: it has no approval policy option, drop the one of the interactive options
+            while [ ${#extra[@]} -gt 0 ]; do
+                case "${extra[0]}" in
+                    -a|--ask-for-approval) extra=("${extra[@]:2}") ;;
+                    --ask-for-approval=*) extra=("${extra[@]:1}") ;;
+                    *) kept+=("${extra[0]}"); extra=("${extra[@]:1}") ;;
+                esac
+            done
+            extra=(${kept[@]+"${kept[@]}"}) ;;
+        opencode)
+            export OPENCODE_CONFIG_CONTENT="{\"permission\":{\"external_directory\":{\"$FILIGRANE_DIR/**\":\"allow\"}}}"
+            cmd=(opencode run ${FILI_AI_MODEL:+--model "$FILI_AI_MODEL"}) ;;
+    esac
+    [ ${#extra[@]} -eq 0 ] || defaults=("${extra[@]}")
+    cmd+=(${defaults[@]+"${defaults[@]}"})
+    if [ "$agent" = ollama ]; then
+        ollama_up
+        [ -z "$OLLAMA_PID" ] || trap 'kill "$OLLAMA_PID" 2>/dev/null' EXIT
+    fi
+    "${cmd[@]}" "$*"
+}
+
 # Aéroport (fili-term), or foot while it is not installed
 term() { exec fili-terminal -e "$@"; }
+
+# in_terminal [AGENT]: notes the focused application (fili-context), then starts the agent in a terminal of its own
+in_terminal() {
+    mkdir -p "$STATE"
+    "$HOME/.local/bin/fili-context" >"$STATE/context.json" 2>/dev/null || : >"$STATE/context.json"
+    # shellcheck disable=SC2016
+    term bash -lc 'exec ~/.local/bin/fili-ai "$@"' fili-ai ${1:+"$1"}
+}
+
+# The agents in the fili-launcher, the default one first (agent on the output, nothing when cancelled)
+launcher_pick() { # launcher_pick PROMPT
+    local a
+    for a in $FILI_AI $AGENTS; do
+        startable "$a" || continue
+        case " ${seen:-} " in *" $a "*) continue ;; esac
+        seen="${seen:-} $a"
+        if [ "$a" = "$FILI_AI" ]; then printf '%s\t%s (%s)\n' "$a" "$(describe "$a")" "$(t 'default')"
+        elif command -v "$(bin_of "$a")" >/dev/null; then printf '%s\t%s\n' "$a" "$(describe "$a")"
+        else printf '%s\t%s (%s)\n' "$a" "$(describe "$a")" "$(t 'downloaded at first start')"; fi
+    done | "$HOME/.local/bin/fili-shell" launcher --prompt "$1 › " --lines 5 --width 60 --with-nth 2 --accept-nth 1
+}
 
 case "${1:-}" in
     use)
         a="${2:-$(choose)}"
         valid "$a" || die 'Unknown agent: %s (%s)' "$a" "$AGENTS"
-        install_agent "$a"
+        # The default only: an agent is downloaded the first time it starts (fili-ai install to do it now)
         set_agent "$a" ;;
     pick)
         a="$(for x in $AGENTS; do printf '%s\t%s\n' "$x" "$(describe "$x")"; done |
@@ -284,9 +394,22 @@ case "${1:-}" in
         exit 0 ;;
     status) status ;;
     key)
-        mkdir -p "$STATE"
-        "$HOME/.local/bin/fili-context" >"$STATE/context.json" 2>/dev/null || : >"$STATE/context.json"
-        term bash -lc 'exec ~/.local/bin/fili-ai' ;;
+        [ -z "${2:-}" ] || startable "$2" || die 'Unknown agent: %s (%s)' "$2" "$AGENTS"
+        in_terminal "${2:-}" ;;
+    open)
+        a="${2:-}"
+        if [ -z "$a" ]; then a="$(launcher_pick "$(t 'Open an agent')")" || exit 0; [ -n "$a" ] || exit 0; fi
+        startable "$a" || die 'Unknown agent: %s (%s)' "$a" "$AGENTS"
+        in_terminal "$a" ;;
+    prompt)
+        shift
+        a=""
+        case "${1:-}" in --agent) a="${2:-}"; shift 2 || die 'usage: fili-ai prompt [--agent AGENT] TEXT' ;; --agent=*) a="${1#*=}"; shift ;; esac
+        [ -z "$a" ] || startable "$a" || die 'Unknown agent: %s (%s)' "$a" "$AGENTS"
+        unattended "$a" "$@" ;;
     -h|--help|help) sed -n '2,/^set -e/{/^set -e/!p}' "$0" ;;
-    *) launch "$@" ;;
+    --) shift; launch "" "$@" ;;
+    *)
+        # fili-ai AGENT [prompt]: that agent, whatever the default one
+        if [ $# -gt 0 ] && startable "$1"; then a="$1"; shift; launch "$a" "$@"; else launch "" "$@"; fi ;;
 esac

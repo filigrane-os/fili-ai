@@ -49,3 +49,11 @@ Build: `make`, test: `make check` (unit tests and the API validator). Settings: 
 (`fili-ai.toml` of this repository documents them); the theme follows `theme.toml` and `fili-theme`.
 
 Needs Qt 6 (declarative, wayland), `layer-shell-qt`, `wl-clipboard`, `libnotify`.
+
+## Weight
+
+Measured on each release, the drawer open and idle (resident memory, CPU averaged over 10 s).
+
+| Version | Window RAM (RSS) | Window CPU | Daemon RAM (RSS) | Daemon CPU |
+|---|---|---|---|---|
+| 0.7.0 | 159 MB | 0.2 % | 2 MB | 0 % |

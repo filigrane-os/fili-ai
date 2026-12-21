@@ -27,6 +27,7 @@ build:
 	$(CARGO) build --release --locked
 
 test:
+	bash scripts/test-codex-install.sh
 	$(CARGO) test --release --locked
 	# The launcher (bin/fili-ai), with fake agents
 	tests/cli.sh

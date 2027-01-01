@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Codex: the code mode host that matches its version is installed alongside it.
+- Themes may bring ornaments ([decor] of the theme file, see the noel theme).
+- Menus: one taller than the window scrolls, a submenu without room beside its menu takes its place with a row to go back,
+  and the arrow keys skip separators and unavailable entries in submenus too (fili-ui kit v0.46.0).
+
 ## 0.7.0
 
 - Several agents side by side: `fili-ai AGENT [prompt]` starts any agent (downloaded the first time), whatever the default;
